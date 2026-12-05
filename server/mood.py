@@ -22,7 +22,7 @@ STATIONS = {
     "BTC":  {"name": "Bitcoin",    "kind": "crypto", "pair": "BTCUSDT", "freq": "88.1",  "bpm": 124, "flavor": "House & techno", "genre": "Genre: House, Genre: Techno"},
     "ETH":  {"name": "Ethereum",   "kind": "crypto", "pair": "ETHUSDT", "freq": "91.5",  "bpm": 108, "flavor": "Synthwave",      "genre": "Genre: Synthwave, Genre: Electro"},
     "SOL":  {"name": "Solana",     "kind": "crypto", "pair": "SOLUSDT", "freq": "94.9",  "bpm": 132, "flavor": "UK garage",      "genre": "Genre: UK Garage, Genre: Breakbeat"},
-    # stocks: regular session, recent days only (free data)
+    # stocks: regular session; live during market hours
     "SPY":  {"name": "S&P 500",    "kind": "stock", "freq": "98.3",  "bpm": 96,  "flavor": "Jazz & soul",  "genre": "Genre: Jazz, Genre: Soul"},
     "QQQ":  {"name": "Nasdaq 100", "kind": "stock", "freq": "101.7", "bpm": 112, "flavor": "Electro funk", "genre": "Genre: Funk, Genre: Electro"},
     "NVDA": {"name": "Nvidia",     "kind": "stock", "freq": "105.1", "bpm": 128, "flavor": "Trance",       "genre": "Genre: Trance, Genre: Progressive House"},
@@ -30,7 +30,7 @@ STATIONS = {
 }
 
 
-# days worth hearing. Crypto replays from Binance forever; stock candles must be saved in data/candles while the source still has them
+# days worth hearing
 SESSIONS = [
     {"t": "BTC", "date": "2020-03-12", "label": "Black Thursday"},
     {"t": "ETH", "date": "2022-09-15", "label": "The Merge"},

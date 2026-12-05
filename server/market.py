@@ -1,7 +1,8 @@
-"""Minute candles from free, key-less public endpoints.
+"""Minute candles.
 
-Crypto  -> Binance public market-data API (real-time, history back to 2017).
-Stocks  -> Yahoo Finance chart endpoint (unofficial; 1-minute bars for roughly the last 30 days).
+Crypto  -> Binance public market-data API (no key; real-time, history back to 2017).
+Stocks  -> Alpaca market data when ALPACA_KEY_ID and ALPACA_SECRET_KEY are set (free key; years of history).
+           Without a key: Yahoo Finance's chart endpoint (unofficial; roughly the last 30 days).
 
 A candle is a list: [t_ms, open, high, low, close, volume].
 """
@@ -9,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -22,6 +24,7 @@ KEPT = CACHE.parent.parent / "data" / "candles"      # sessions saved for good (
 
 BINANCE = "https://data-api.binance.vision/api/v3/klines"
 YAHOO = "https://query1.finance.yahoo.com/v8/finance/chart/"
+ALPACA = "https://data.alpaca.markets/v2/stocks/{}/bars"
 UA = {"User-Agent": "Mozilla/5.0 (market-radio)"}
 NY = ZoneInfo("America/New_York")
 
@@ -93,14 +96,55 @@ async def crypto_live(pair: str, minutes: int = 360) -> list:
 
 
 # ------------------------------------------------------------------ stocks
+async def _alpaca_day(ticker: str, date: str, open_: datetime, close: datetime) -> list:
+    """Alpaca market data (needs a free key). History is the consolidated tape; the last 15 minutes only come from IEX."""
+    f = CACHE / f"alpaca_{ticker}_{date}.json"
+    if f.exists():
+        return json.loads(f.read_text())
+    if open_.timestamp() > time.time():
+        raise MarketError(f"{ticker} has not opened yet on {date}")
+    settled = close.timestamp() < time.time() - 1200
+    params = {"timeframe": "1Min", "feed": "sip" if settled else "iex", "limit": 10000, "adjustment": "raw",
+              "start": open_.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+              "end": (close - timedelta(seconds=1)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    head = {"APCA-API-KEY-ID": os.environ["ALPACA_KEY_ID"], "APCA-API-SECRET-KEY": os.environ["ALPACA_SECRET_KEY"]}
+    bars = []
+    while True:
+        r = await client().get(ALPACA.format(ticker), params=params, headers=head)
+        if r.status_code != 200:
+            raise MarketError(f"No minute data for {ticker} on {date} (the market data source answered {r.status_code})")
+        d = r.json()
+        bars += d.get("bars") or []
+        if not d.get("next_page_token"):
+            break
+        params["page_token"] = d["next_page_token"]
+    if len(bars) < 30:
+        raise MarketError(f"{ticker} has no regular session on {date}")
+    by_t = {int(datetime.fromisoformat(b["t"].replace("Z", "+00:00")).timestamp()) * 1000: b for b in bars}
+    rows, last = [], None
+    end_ms = int(min(close.timestamp(), time.time() - 60) * 1000)
+    for t in range(int(open_.timestamp()) * 1000, end_ms, 60_000):          # minutes without a trade are left out upstream: carry the price
+        b = by_t.get(t)
+        if b:
+            rows.append([t, b["o"], b["h"], b["l"], b["c"], float(b["v"])])
+            last = b["c"]
+        elif last is not None:
+            rows.append([t, last, last, last, last, 0.0])
+    if settled:
+        f.write_text(json.dumps(rows))
+    return rows
+
+
 async def stock_day(ticker: str, date: str) -> list:
     """Regular-session 1-minute candles (09:30-16:00 New York) for one date."""
+    day = datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=NY)
+    open_, close = day.replace(hour=9, minute=30), day.replace(hour=16, minute=0)
+    if os.environ.get("ALPACA_KEY_ID") and os.environ.get("ALPACA_SECRET_KEY"):
+        return await _alpaca_day(ticker, date, open_, close)
     f = CACHE / f"{ticker}_{date}.json"
     for g in (KEPT / f.name, f):
         if g.exists():
             return json.loads(g.read_text())
-    day = datetime.strptime(date, "%Y-%m-%d").replace(tzinfo=NY)
-    open_, close = day.replace(hour=9, minute=30), day.replace(hour=16, minute=0)
     r = await client().get(YAHOO + ticker, params={"interval": "1m", "period1": int(open_.timestamp()),
                                                    "period2": int(close.timestamp()), "includePrePost": "false"})
     if r.status_code != 200:

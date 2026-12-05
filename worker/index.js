@@ -5,7 +5,7 @@ import { DurableObject } from "cloudflare:workers";
 
 const PORT = 8080;
 const IDLE_MS = 10 * 60 * 1000;
-const PASS = ["STABILITY_API_KEY", "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET", "MAX_CLIPS_PER_DAY", "LIVE_DELAY"];
+const PASS = ["STABILITY_API_KEY", "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET", "MAX_CLIPS_PER_DAY", "LIVE_DELAY", "ALPACA_KEY_ID", "ALPACA_SECRET_KEY"];
 
 export class Transmitter extends DurableObject {
   constructor(ctx, env) {
@@ -82,9 +82,63 @@ export class Transmitter extends DurableObject {
   }
 }
 
+// Live stock radio: recent trades and minute bars for one ticker, the same answer for every listener.
+// The player works out the mood itself (web/app.js); this only keeps the market-data key off the page
+// and, through the edge cache, turns any number of listeners into one upstream request every two seconds.
+const NY = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hourCycle: "h23", weekday: "short", hour: "numeric", minute: "numeric", second: "numeric" });
+
+async function market(request, env, ctx) {
+  const url = new URL(request.url);
+  const symbol = (url.searchParams.get("symbol") || "").toUpperCase();
+  if (!/^[A-Z]{1,5}$/.test(symbol)) return Response.json({ detail: "Unknown ticker" }, { status: 400 });
+  if (!env.ALPACA_KEY_ID || !env.ALPACA_SECRET_KEY) return Response.json({ detail: "Stock stations are not connected to a market data feed yet." }, { status: 503 });
+  const asof = Number(url.searchParams.get("asof")) || 0;          // testing: answer as if it were this moment (ms)
+  const cacheKey = new Request(`https://market.invalid/${symbol}/${asof ? Math.floor(asof / 2000) : "now"}`);
+  const hit = await caches.default.match(cacheKey);
+  if (hit) return hit;
+
+  const now = asof || Date.now();
+  const p = Object.fromEntries(NY.formatToParts(now).map(x => [x.type, x.value]));
+  const sinceMidnight = (+p.hour * 60 + +p.minute) * 60 + +p.second;
+  const sessionStart = Math.floor((now - (sinceMidnight - 570 * 60) * 1000) / 60000) * 60000;      // 09:30 New York today
+  let open = !["Sat", "Sun"].includes(p.weekday) && sinceMidnight >= 570 * 60 && sinceMidnight < 960 * 60, nextOpen = null;
+  const head = { "APCA-API-KEY-ID": env.ALPACA_KEY_ID, "APCA-API-SECRET-KEY": env.ALPACA_SECRET_KEY };
+  const get = async (u, q) => {
+    const r = await fetch(`${u}?${new URLSearchParams(q)}`, { headers: head });
+    if (!r.ok) throw new Error(`the market data feed answered ${r.status}`);
+    return r.json();
+  };
+  const iso = ms => new Date(ms).toISOString(), base = `https://data.alpaca.markets/v2/stocks/${symbol}`;
+  try {
+    if (!asof) {                                                   // the exchange calendar knows about holidays and half days
+      const c = await get("https://paper-api.alpaca.markets/v2/clock", {});
+      open = c.is_open; nextOpen = Date.parse(c.next_open);
+    }
+    let minutes = [], seconds = [];
+    if (open) {
+      const [mb, tr] = await Promise.all([
+        get(`${base}/bars`, { feed: "iex", timeframe: "1Min", start: iso(now - 6 * 864e5), end: iso(now), sort: "desc", limit: "420" }),
+        get(`${base}/trades`, { feed: "iex", start: iso(now - 7 * 60000), end: iso(now), sort: "asc", limit: "10000" }),
+      ]);
+      minutes = (mb.bars || []).reverse().map(b => [Date.parse(b.t), b.o, b.h, b.l, b.c, b.v]).filter(b => b[0] + 60000 <= now);      // closed minutes only
+      for (const t of tr.trades || []) {                           // trades -> one-second candles
+        const at = Math.floor(Date.parse(t.t) / 1000) * 1000, last = seconds[seconds.length - 1];
+        if (last && last[0] === at) { last[2] = Math.max(last[2], t.p); last[3] = Math.min(last[3], t.p); last[4] = t.p; last[5] += t.s; }
+        else seconds.push([at, t.p, t.p, t.p, t.p, t.s]);
+      }
+    }
+    const res = Response.json({ symbol, now, open, nextOpen, sessionStart, minutes, seconds }, { headers: { "cache-control": "public, max-age=2" } });
+    ctx.waitUntil(caches.default.put(cacheKey, res.clone()));
+    return res;
+  } catch (e) {
+    return Response.json({ detail: `Stock stations are off air: ${e.message}.` }, { status: 502, headers: { "cache-control": "no-store" } });
+  }
+}
+
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
+    if (pathname === "/api/market" && request.method === "GET") return market(request, env, ctx);
     if (pathname === "/api/config") return Response.json({ api: true }, { headers: { "cache-control": "no-store" } });
     if (pathname === "/api/diag/names") {            // which settings the Worker itself can see (names only)
       return Response.json({ names: Object.keys(env).sort() }, { headers: { "cache-control": "no-store" } });

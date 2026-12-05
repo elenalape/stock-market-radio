@@ -20,7 +20,7 @@ echo "[site] dist/site is ready. It reads the broadcast from $MEDIA_URL"
 # settings from the build environment to the deploy step: `npx wrangler deploy --secrets-file .secrets.json`.
 # The file exists only inside the build and is never committed.
 node -e '
-const names = ["STABILITY_API_KEY", "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET", "MAX_CLIPS_PER_DAY", "LIVE_DELAY"];
+const names = ["STABILITY_API_KEY", "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET", "MAX_CLIPS_PER_DAY", "LIVE_DELAY", "ALPACA_KEY_ID", "ALPACA_SECRET_KEY"];
 const out = {};
 for (const n of names) if (process.env[n]) out[n] = process.env[n];
 require("fs").writeFileSync(".secrets.json", JSON.stringify(out));

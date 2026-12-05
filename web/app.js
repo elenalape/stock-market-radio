@@ -24,7 +24,9 @@
   const qMedia = new URLSearchParams(location.search).get('media') || '';
   const MEDIA = ((/^\/[^\/]/.test(qMedia) ? qMedia : '') || window.RADIO_MEDIA || '').replace(/\/$/, '');
   const LV = { clips: new Map(), at: 0, beat: 0 };  // live manifest, broadcast mode
-  const LIBPATH = 'lib/v1', LIB_DELAY = 5, LIB_WINDOW = 5;   // the clip library live radio plays from (server/broadcast.py `library`)
+  const LIBPATH = 'lib/v1', LIB_WINDOW = 5;
+  const ASOF = Number(new URLSearchParams(location.search).get('asof')) || 0;      // testing: run live stock radio as if it were this moment (ms)
+  const SF = { sym: '', d: null, at: 0, p: null };       // stock market data, from our own /api/market   // the clip library live radio plays from (server/broadcast.py `library`)
   const LB = { sym: '', idx: null, moods: new Map(), segs: new Map(), reading: null };
   let API = false;                                   // a transmitter is reachable at /api and writes what doesn't exist yet
   const sesQ = () => `symbol=${S.sym}&date=${S.date}&speed=${S.speed}`;
@@ -200,7 +202,7 @@
       const onAir = () => Math.floor((wallNow() - D - S.extra) / L) - 1;
       let k = onAir();
       while (gen === this.gen) {
-        const wait = (k + 1) * L + 1.2 - wallNow();                    // the last second of the interval has to be in the feed
+        const wait = (k + 1) * L + (st().pair ? 1.2 : 3.5) - wallNow();   // the last second of the interval has to be in the feed
         if (wait > 0) { await sleep(Math.min(wait * 1000, 400)); continue; }
         if (wallNow() > (k + 3) * L + D + S.extra) { k = onAir(); continue; }
         let c;
@@ -264,12 +266,19 @@
   async function libMood(k) {
     if (LB.moods.has(k)) return LB.moods.get(k);
     const L = LB.idx.seconds, T = (k + 1) * L * 1000, sym = S.sym;
-    const r = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${st().pair}&interval=1s&limit=1000`, { cache: 'no-store' });
-    if (!r.ok) throw new Error('market feed ' + r.status);
-    const sec = (await r.json()).map(fromBinance);
-    if (sym !== S.sym || !sec.length || sec[sec.length - 1].t < T - 5000) throw new Error('market feed is behind');
-    const ref = refOf(S.k.filter(c => c.t + 60000 <= T).slice(-300));
-    let mood = null, raw = null, w = null;
+    let sec, mins = S.k, quiet = null;
+    if (st().pair) {
+      const r = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${st().pair}&interval=1s&limit=1000`, { cache: 'no-store' });
+      if (!r.ok) throw new Error('market feed ' + r.status);
+      sec = (await r.json()).map(fromBinance);
+      if (sym !== S.sym || !sec.length || sec[sec.length - 1].t < T - 5000) throw new Error('market feed is behind');
+    } else {
+      const d = await stockFeed();
+      if (sym !== S.sym || d.now < T + 1500) throw new Error('market feed is behind');
+      sec = d.seconds.map(fromBinance); mins = d.minutes.map(fromBinance); quiet = 'drift';      // a ticker can go minutes without a trade
+    }
+    const ref = refOf(mins.filter(c => c.t + 60000 <= T).slice(-300));
+    let mood = quiet, raw = null, w = null;
     for (let i = k - 8; i <= k; i++) {                  // quiet moods have to read twice in a row; breakouts and sell-offs cut in at once
       const x = readingAt(sec, (i + 1) * L * 1000, ref); if (!x) continue;
       if (mood === null || x.mood === 'breakout' || x.mood === 'selloff' || x.mood === raw) mood = x.mood;
@@ -296,6 +305,39 @@
     }
     return LB.segs.get(key);
   }
+  async function stockFeed() {
+    const sym = S.sym;
+    if (SF.sym === sym && SF.d && Date.now() - SF.at < 2500) return SF.d;
+    if (SF.p && SF.psym === sym) return SF.p;
+    SF.psym = sym;
+    SF.p = apiJson(`/api/market?symbol=${sym}${ASOF ? '&asof=' + Math.round(wallNow() * 1000) : ''}`)
+      .then(d => { SF.sym = sym; SF.d = d; SF.at = Date.now(); return d; }).finally(() => { SF.p = null; });
+    return SF.p;
+  }
+  // Today's session as a gap-free run of minute candles; the minute still forming is built from the trades.
+  function stockCandles(d) {
+    const out = [];
+    const add = c => {
+      let last = out[out.length - 1];
+      if (last && c.t === last.t) { last.h = Math.max(last.h, c.h); last.l = Math.min(last.l, c.l); last.c = c.c; last.v += c.v; return; }
+      while (last && c.t > last.t + 60000) { last = { t: last.t + 60000, o: last.c, h: last.c, l: last.c, c: last.c, v: 0 }; out.push(last); }
+      out.push(c);
+    };
+    for (const b of d.minutes) if (b[0] >= d.sessionStart) add(fromBinance(b));
+    const from = out.length ? out[out.length - 1].t + 60000 : d.sessionStart;
+    for (const x of d.seconds) if (x[0] >= from) add({ ...fromBinance(x), t: Math.floor(x[0] / 60000) * 60000 });
+    return out;
+  }
+  function useStockFeed(d) {
+    if (!d.open) {
+      const when = d.nextOpen ? new Intl.DateTimeFormat('en-GB', { weekday: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'America/New_York' }).format(d.nextOpen) : '09:30';
+      const e = new Error(`${S.sym} is off air: the market is closed. It opens ${when} New York time. Replay a day, or tune to a crypto station: they never close.`);
+      e.closed = true; throw e;
+    }
+    const k = stockCandles(d);
+    if (!k.length) throw new Error(`${S.sym} hasn't traded yet today. Try again in a minute.`);
+    S.k = k; S.N = k.length; S.stats = statsOf(k);
+  }
   async function libIndex() {
     const sym = S.sym;
     if (LB.sym !== sym) {
@@ -307,9 +349,14 @@
   }
 
   async function pollLive(tok) {
-    if (MEDIA && st().pair && await libIndex()) {       // library radio: the only thing fetched while live is market data
+    if (MEDIA && (st().pair || API) && await libIndex()) {       // library radio: the only thing fetched while live is market data
       if (tok !== S.tok) return;
-      S.liveL = LB.idx.seconds; CFG.liveDelay = LIB_DELAY; LV.at = Date.now();
+      S.liveL = LB.idx.seconds; CFG.liveDelay = st().pair ? 5 : 8; LV.at = Date.now();
+      if (!st().pair) {
+        const d = await stockFeed();
+        if (tok === S.tok) useStockFeed(d);
+        return;
+      }
       if (!S.N) {
         const r = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${st().pair}&interval=1m&limit=360`);
         if (!r.ok) throw new Error('The market feed is not answering. Try again in a moment.');
@@ -370,7 +417,11 @@
     S.N = S.k.length;
   }
   async function pollFresh(tok) {
-    const pair = st().pair; if (!pair) return;
+    const pair = st().pair;
+    if (!pair) {
+      if (LB.idx && LB.sym === S.sym && API) { const d = await stockFeed(); if (tok === S.tok && d.open) useStockFeed(d); }
+      return;
+    }
     const r = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${pair}&interval=1m&limit=12`);
     if (!r.ok || tok !== S.tok) return;
     LV.fresh = (await r.json()).map(k => ({ t: k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] }));
@@ -384,7 +435,7 @@
       if (MEDIA && S.N && Date.now() - freshAt > 3500) { freshAt = Date.now(); pollFresh(tok).catch(() => {}); }
       if (MEDIA && S.N && Date.now() - LV.at < 7500) return;
       const had = S.N;
-      try { await pollLive(tok); } catch (e) { if (tok === S.tok && !had) { S.error = e.message; S.playing = false; renderStatic(); } return; }
+      try { await pollLive(tok); } catch (e) { if (tok === S.tok && (!had || e.closed)) { S.error = e.message; S.playing = false; P.reset(); renderStatic(); } return; }
       if (tok === S.tok && !had && S.N) { S.snap = true; S.lastKey = ''; renderStatic(); if (S.playing) P.start(); }   // the station just came on air
     }, MEDIA ? 2000 : 4000);
   }
@@ -625,7 +676,7 @@
     if (replay && S.mode === 'live') setModeUI('replay');
     if (sym) S.sym = sym;
     if (date) S.date = date;
-    if (S.mode === 'live' && st().kind !== 'crypto') setModeUI('replay');
+    if (S.mode === 'live' && st().kind !== 'crypto' && !(API && CFG.stations[S.sym])) setModeUI('replay');
     if (MEDIA && !API && S.mode === 'replay' && !date && !archived(S.sym, S.date) && archived(S.sym)) S.date = archived(S.sym).date;
     else if (S.mode === 'replay' && st().kind !== 'crypto' && !date) S.date = lastWeekday(S.date >= utcDay() ? utcDay(-1) : S.date);
     load();
@@ -714,7 +765,7 @@
     const m = Math.min(S.N - 1, Math.floor(S.t)), now = candleAt(m), open = S.k[0].o, ch = (now.c / open - 1) * 100;
     $('#px').textContent = money(now.c);
     const chg = $('#chg'); chg.className = 'chg ' + (ch >= 0 ? 'up' : 'down');
-    chg.innerHTML = `${ch >= 0 ? '+' : '−'}${Math.abs(ch).toFixed(2)}%<small>${S.mode === 'live' ? 'last 6 h' : st().kind === 'crypto' ? 'since 00:00' : 'since open'}</small>`;
+    chg.innerHTML = `${ch >= 0 ? '+' : '−'}${Math.abs(ch).toFixed(2)}%<small>${S.mode === 'live' && st().kind === 'crypto' ? 'last 6 h' : st().kind === 'crypto' ? 'since 00:00' : 'since open'}</small>`;
     $('#clock').textContent = hhmm(S.t);
     if (!dragging) el.scrub.value = S.t;
     const p = S.t / S.N * 100, buf = S.mode === 'replay' && P.ac && !P.stalled ? Math.min(100, P.next * S.per / S.N * 100) : p;
@@ -744,7 +795,7 @@
     $('#spoil').disabled = live; if (live) { S.spoilers = false; $('#spoil').checked = false; }
     [...$('#speedSeg').children].forEach(b => b.disabled = live);
   }
-  seg('#modeSeg', v => { if (v === S.mode) return; if (v === 'live' && (st().kind !== 'crypto' || (MEDIA && !API && CFG.live.length && !CFG.live.includes(S.sym)))) S.sym = (MEDIA && !API && CFG.live[0]) || 'BTC'; setModeUI(v); load(); });
+  seg('#modeSeg', v => { if (v === S.mode) return; if (v === 'live' && ((st().kind !== 'crypto' && !(API && CFG.stations[S.sym])) || (MEDIA && !API && CFG.live.length && !CFG.live.includes(S.sym)))) S.sym = (MEDIA && !API && CFG.live[0]) || 'BTC'; setModeUI(v); load(); });
   seg('#srcSeg', v => { $('#srcAi').hidden = v !== 'ai'; $('#srcArtists').hidden = v !== 'artists'; });
   seg('#speedSeg', v => { if (+v === S.speed) return; S.speed = +v; load(S.t); });
 
@@ -812,7 +863,8 @@
       if (first) { S.sym = first.t; S.date = first.date; S.speed = first.speeds.includes(30) ? 30 : first.speeds[0]; segOn('#speedSeg', S.speed); }
       else if (CFG.live.length) { S.sym = CFG.live[0]; setModeUI('live'); }
       // same clock for every listener: Cloudflare tells the time at /cdn-cgi/trace
-      fetch('/cdn-cgi/trace').then(r => r.ok ? r.text() : '').then(t => { const m = /^ts=([\d.]+)/m.exec(t); if (m) S.offset = m[1] * 1000 - Date.now(); }).catch(() => {});
+      fetch('/cdn-cgi/trace').then(r => r.ok ? r.text() : '').then(t => { const m = /^ts=([\d.]+)/m.exec(t); if (m && !ASOF) S.offset = m[1] * 1000 - Date.now(); }).catch(() => {});
+      if (ASOF) S.offset = ASOF - Date.now();
     }
     buildDial(); renderStatic();
     window.radio = { S, P };                 // handy in the console when tuning the mix

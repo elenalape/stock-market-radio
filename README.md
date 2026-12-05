@@ -125,10 +125,13 @@ not count as bucket reads. Check Cloudflare's current pricing before relying on 
 ## Data
 
 - Crypto candles: Binance public market data (no key).
-- Stock candles: Yahoo Finance's chart endpoint, which is unofficial and only keeps minute bars for
-  about 30 days. A session fetched while it is still available can be kept by copying it from
-  `cache/candles` to `data/candles`. That folder is not in the repository, because the source does not
-  allow redistribution, so the Nvidia sessions cannot be re-rendered from a fresh clone.
+- Stock candles: Alpaca market data, with a free key in `ALPACA_KEY_ID` and `ALPACA_SECRET_KEY` (`.env` locally,
+  build secrets on Cloudflare). Replays use the consolidated tape. Live stock radio runs during market hours
+  from the IEX feed, through the Worker's `/api/market`, which keeps the key off the page and caches each
+  answer for two seconds so listeners share one upstream request. Without a key, replays fall back to
+  Yahoo Finance's unofficial chart endpoint (about the last 30 days only).
+- Check the data providers' terms before running this for a real audience: showing market data publicly
+  can need a licence that a free key does not include.
 
 ## Layout
 
