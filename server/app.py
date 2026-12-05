@@ -149,7 +149,7 @@ async def live_clip(symbol: str, k: int, prev: str = ""):
     end_ms, now = (k + 1) * LIVE_SECONDS * 1000, time.time() * 1000
     if end_ms > now + 500:
         raise HTTPException(425, "That interval hasn't finished yet")
-    if end_ms < now - 3 * 60_000:
+    if end_ms < now - 10 * 60_000:
         raise HTTPException(410, "That interval is no longer on air")
     folder = AUDIO / f"live_{symbol}_{engine.dit_name}"
     candles = await market.crypto_live(st["pair"], LIVE_MINUTES)

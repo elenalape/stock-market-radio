@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import os
 import time
 from datetime import datetime, timezone
@@ -198,7 +199,9 @@ async def live_loop(symbol: str, ls: dict):
     try:
         await asyncio.to_thread(lambda: store.delete(store.list(f"live/{symbol}/")))
         print(f"[live] {symbol} on air", flush=True)
-        k = int(time.time() // L) - 1
+        # A listener hears the interval that closed about LIVE_DELAY ago, so a station coming on air writes
+        # those first: music starts after one generation instead of after the whole delay.
+        k = int(time.time() // L) - 1 - math.ceil(LIVE_DELAY / L)
         while time.time() - ls["last"] < LIVE_IDLE:
             wait = (k + 1) * L + 0.6 - time.time()
             if wait > 0:
@@ -208,7 +211,7 @@ async def live_loop(symbol: str, ls: dict):
             if await broadcast.live_step(store, studio, symbol, k, ls["state"], LIVE_DELAY, patience=L + LIVE_DELAY):          # listeners wait a little for a late clip, but not this long
                 await budget.spend()
             k += 1
-            if time.time() > (k + 1) * L + LIVE_DELAY + 2 * L:      # too far behind for listeners to wait: rejoin the present
+            if time.time() > (k + 1) * L + LIVE_DELAY + 3 * L:      # too far behind for listeners to wait: rejoin the present
                 k = int(time.time() // L) - 1
     except HTTPException as e:
         ls["error"] = e

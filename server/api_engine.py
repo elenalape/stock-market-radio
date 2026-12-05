@@ -26,7 +26,7 @@ from .engine import CLIP_SECONDS, POST_SECONDS, PRE_SECONDS, SAMPLE_RATE, to_wav
 
 ROOT = Path(__file__).resolve().parent.parent
 BASE = "https://api.stability.ai/v2beta/audio"
-CTX_SECONDS = {"continue": 8.0, "bridge": 6.0}       # the API wants at least 6 s of source audio
+CTX_SECONDS = {"continue": 14.0, "bridge": 6.0}       # the API wants at least 6 s of source audio
 EVENTS: list = []            # recent generations, for /api/health: [seconds ago is computed there]
 
 
@@ -52,7 +52,7 @@ def api_key() -> str | None:
 class ApiEngine:
     dit_name = "api"
     label = "Stable Audio 3 · Stability API"
-    live_delay = 36.0            # seconds allowed for a live clip to come back before it is due on air
+    live_delay = 116.0           # seconds allowed for a live clip to come back before it is due on air
     # Live clips are long: a generation costs and takes about the same whatever its length, and the API manages
     # roughly one every 12 s, so short clips cannot keep several stations on air.
     live_clip_seconds = float(os.environ.get("SA3_LIVE_CLIP_SECONDS") or 60)

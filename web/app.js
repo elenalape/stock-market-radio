@@ -175,10 +175,11 @@
         }
         if (gen !== this.gen) return;
         let startAC = this.ac.currentTime + ((k + 1) * L + D + S.extra - wallNow());
-        if (this.last && startAC < this.ac.currentTime + .15 && S.extra < 150) {     // the clip came late: don't cut into it, let the broadcast run that much further behind
+        if (this.last && this.lastK === k - 1 && Math.abs(this.last.endAC - startAC) < .75) startAC = this.last.endAC;   // butt consecutive clips exactly: the two clocks disagree by a few ms
+        else if (this.last && startAC < this.ac.currentTime + .15 && S.extra < 150) {     // the clip came late: don't cut into it, let the broadcast run that much further behind
           const add = this.ac.currentTime + .4 - startAC; S.extra += add; startAC += add; renderStatic();
         }
-        this.schedule(c, startAC);
+        this.schedule(c, startAC); this.lastK = k;
         const a = k * L * 1000, b = (k + 1) * L * 1000, lt = S.liveTracks[S.liveTracks.length - 1];
         if (lt && lt.mood === c.meta.mood && Math.abs(lt.e - a) < 50) lt.e = b; else S.liveTracks.push({ s: a, e: b, mood: c.meta.mood });
         k++; this.trim(k);
@@ -217,7 +218,7 @@
       CFG.liveDelay = d.liveDelay;
       for (const c of d.clips) LV.clips.set(c.k, c);
       for (const k of LV.clips.keys()) if (k < d.clips[0].k) LV.clips.delete(k);
-      S.k = d.candles.map(toK); S.N = S.k.length; S.stats = d.stats;
+      S.k = d.candles.map(toK); mergeFresh(); S.N = S.k.length; S.stats = d.stats;
       return;
     }
     const r = await fetch(`/api/live?symbol=${S.sym}`);
@@ -227,11 +228,30 @@
     S.offset = d.now - Date.now(); S.liveL = d.clipSeconds;
     S.k = d.candles.map(toK); S.N = S.k.length; S.stats = d.stats;
   }
-  let liveTimer = null;
+  // The manifest's candles are as old as the last clip. The newest minutes come straight from the exchange,
+  // so the chart shows what is trading now while the music is still catching up.
+  function mergeFresh() {
+    if (!S.k.length) return;
+    for (const c of LV.fresh || []) {
+      const last = S.k[S.k.length - 1];
+      if (c.t === last.t) S.k[S.k.length - 1] = c; else if (c.t > last.t) S.k.push(c);
+      else { const i = S.k.length - 1 - Math.round((last.t - c.t) / 60000); if (i >= 0 && S.k[i].t === c.t) S.k[i] = c; }
+    }
+    S.N = S.k.length;
+  }
+  async function pollFresh(tok) {
+    const pair = st().pair; if (!pair) return;
+    const r = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${pair}&interval=1m&limit=12`);
+    if (!r.ok || tok !== S.tok) return;
+    LV.fresh = (await r.json()).map(k => ({ t: k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] }));
+    mergeFresh();
+  }
+  let liveTimer = null, freshAt = 0;
   function liveLoop(tok) {
     clearInterval(liveTimer);
     liveTimer = setInterval(async () => {
       if (tok !== S.tok || S.mode !== 'live') return clearInterval(liveTimer);
+      if (MEDIA && S.N && Date.now() - freshAt > 3500) { freshAt = Date.now(); pollFresh(tok).catch(() => {}); }
       if (MEDIA && S.N && Date.now() - LV.at < 7500) return;
       const had = S.N;
       try { await pollLive(tok); } catch (e) { if (tok === S.tok && !had) { S.error = e.message; S.playing = false; renderStatic(); } return; }
@@ -242,7 +262,7 @@
   async function load(keepT) {
     const tok = ++S.tok;
     P.reset(); clearInterval(liveTimer);
-    S.error = null; S.loading = true; S.k = []; S.N = 0; S.liveTracks = []; S.lastKey = ''; S.extra = 0; LV.clips.clear(); LV.beat = 0;
+    S.error = null; S.loading = true; S.k = []; S.N = 0; S.liveTracks = []; S.lastKey = ''; S.extra = 0; LV.clips.clear(); LV.beat = 0; LV.fresh = null;
     fmt = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: st().kind === 'crypto' ? 'UTC' : 'America/New_York' });
     renderStatic();
     try {
@@ -311,7 +331,7 @@
     const W = Math.min(N, w < 620 ? 45 : 90), cw = plotW / W;
     const vs = clamp(S.t - .78 * W, 0, Math.max(0, N - W)); view = { vs, W };
     const x = m => (m - vs) * cw;
-    const cur = Math.min(N - 1, Math.floor(S.t)), reveal = S.spoilers && S.mode !== 'live' ? N - 1 : cur;
+    const cur = Math.min(N - 1, Math.floor(S.t)), reveal = S.spoilers || S.mode === 'live' ? N - 1 : cur;      // live: what has traded but not yet been played is real, so show it
     const i0 = Math.max(0, Math.floor(vs)), i1 = Math.min(N - 1, Math.ceil(vs + W));
 
     let lo = Infinity, hi = -Infinity, vmax = 1e-9;
@@ -352,7 +372,7 @@
     for (let i = i0; i <= i1; i++) {
       if (i > reveal) break;
       const k = candleAt(i), up = k.c >= k.o, col = up ? C.up : C.down, cx = x(i) + cw / 2;
-      ctx.globalAlpha = i > cur ? .22 : 1;
+      ctx.globalAlpha = i > cur ? (S.mode === 'live' ? .5 : .22) : 1;
       ctx.fillStyle = rgba(col, .3); const vh = k.v / vmax * volH; ctx.fillRect(cx - bw / 2, padT + plotH - vh, bw, vh);
       ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 1;
       ctx.beginPath(); ctx.moveTo(Math.round(cx) + .5, y(k.h)); ctx.lineTo(Math.round(cx) + .5, y(k.l)); ctx.stroke();
@@ -528,14 +548,15 @@
     const m = Math.min(S.N - 1, Math.floor(S.t)), q = S.stats, mood = nowMood(), s = st(), live = S.mode === 'live';
     const key = `${m}|${mood}|${S.speed}|${S.playing}|${tracksNow().length}`;
     if (key === S.lastKey) return; S.lastKey = key;
-    const val = q.valence[m], ten = q.tension[m], ene = q.energy[m], M = mood ? CFG.moods[mood] : null, bpm = M ? s.bpm + M.off : null;
+    const qm = Math.min(m, q.valence.length - 1);            // fresher candles can run ahead of the readings
+    const val = q.valence[qm], ten = q.tension[qm], ene = q.energy[qm], M = mood ? CFG.moods[mood] : null, bpm = M ? s.bpm + M.off : null;
     const set = (id, left, width) => { const e = $(id); e.style.left = left + '%'; e.style.width = width + '%'; };
     set('#mVal', val >= 0 ? 50 : 50 + val * 50, Math.abs(val) * 50); set('#mTen', 0, ten * 100); set('#mEne', 0, ene * 100); set('#mBpm', 0, bpm ? clamp((bpm - 60) / 130, 0, 1) * 100 : 0);
     $('#vVal').textContent = (val >= 0 ? '+' : '−') + Math.abs(val).toFixed(2);
     $('#vTen').textContent = ten.toFixed(2); $('#vEne').textContent = ene.toFixed(2); $('#vBpm').textContent = bpm ? bpm + ' BPM' : '—';
-    $('#wVal').textContent = `${CFG.window}-min return ${q.ret[m] >= 0 ? '+' : '−'}${Math.abs(q.ret[m]).toFixed(2)}%`;
-    $('#wTen').textContent = `volatility ${q.z[m].toFixed(1)}× its usual`;
-    $('#wEne').textContent = `volume ${q.rv[m].toFixed(1)}× its usual`;
+    $('#wVal').textContent = `${CFG.window}-min return ${q.ret[qm] >= 0 ? '+' : '−'}${Math.abs(q.ret[qm]).toFixed(2)}%`;
+    $('#wTen').textContent = `volatility ${q.z[qm].toFixed(1)}× its usual`;
+    $('#wEne').textContent = `volume ${q.rv[qm].toFixed(1)}× its usual`;
     $('#wBpm').textContent = M ? `station ${s.bpm} ${M.off >= 0 ? '+' : '−'} ${Math.abs(M.off)} for mood` : '';
     $('#lkV').textContent = val.toFixed(2); $('#lkT').textContent = ten.toFixed(2); $('#lkE').textContent = ene.toFixed(2);
     const k = S.k[m]; $('#ohlc').innerHTML = ['O', 'H', 'L', 'C'].map((n, i) => `<span><b>${n}</b>${money([k.o, k.h, k.l, k.c][i])}</span>`).join('');
