@@ -396,7 +396,7 @@
     const [ctx, w, h] = prep(day);
     if (!S.N) return;
     const N = S.N, top = 16, strip = 7, bottom = h - strip - 5, x = m => m / N * w;
-    const cur = Math.min(N - 1, Math.floor(S.t)), showAll = S.spoilers && S.mode !== 'live';
+    const cur = Math.min(N - 1, Math.floor(S.t)), showAll = S.mode !== 'live';      // the overview always shows the whole day, so you can jump to the drama
     let lo = Infinity, hi = -Infinity;
     for (let i = 0; i <= (showAll ? N - 1 : cur); i++) { lo = Math.min(lo, S.k[i].l); hi = Math.max(hi, S.k[i].h); }
     if (hi - lo < hi * .002) { const mid = (hi + lo) / 2; lo = mid * .999; hi = mid * 1.001; }
@@ -409,7 +409,7 @@
       if (x(m) < w - 34) ctx.fillText(hhmm(m), x(m) + 5, 8);
     }
     const line = (a, b) => { ctx.beginPath(); for (let i = a; i <= b; i++) { const p = i === cur ? candleAt(i).c : S.k[i].c; i === a ? ctx.moveTo(x(i + .5), y(p)) : ctx.lineTo(x(i + .5), y(p)); } };
-    if (showAll && cur < N - 1) { line(cur, N - 1); ctx.strokeStyle = rgba(C.text, .2); ctx.lineWidth = 1; ctx.stroke(); }
+    if (showAll && cur < N - 1) { line(cur, N - 1); ctx.strokeStyle = rgba(C.text, .45); ctx.lineWidth = 1; ctx.stroke(); }
     line(0, cur); ctx.strokeStyle = C.text; ctx.lineWidth = 1.3; ctx.stroke();
     ctx.lineTo(x(cur + .5), bottom); ctx.lineTo(x(.5), bottom); ctx.closePath();
     const g = ctx.createLinearGradient(0, top, 0, bottom); g.addColorStop(0, rgba(C.text, .12)); g.addColorStop(1, rgba(C.text, 0)); ctx.fillStyle = g; ctx.fill();
@@ -418,7 +418,7 @@
     ctx.fillStyle = C.line; ctx.fillRect(0, h - strip - 2, w, strip);
     for (const tr of tracksNow()) {
       const col = COLORS[tr.mood], a = Math.max(0, x(tr.s)), b = Math.max(a, x(tr.e) - 1), p = clamp(x(S.t), a, b);
-      if (showAll) { ctx.fillStyle = rgba(col, .28); ctx.fillRect(a, h - strip - 2, b - a, strip); }
+      if (showAll) { ctx.fillStyle = rgba(col, .45); ctx.fillRect(a, h - strip - 2, b - a, strip); }
       if (S.t > tr.s) { ctx.fillStyle = col; ctx.fillRect(a, h - strip - 2, p - a, strip); }
     }
     ctx.fillStyle = 'rgba(255,178,62,.06)'; ctx.strokeStyle = 'rgba(255,178,62,.35)'; ctx.lineWidth = 1;
