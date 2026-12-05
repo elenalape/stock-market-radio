@@ -24,6 +24,8 @@
   const qMedia = new URLSearchParams(location.search).get('media') || '';
   const MEDIA = ((/^\/[^\/]/.test(qMedia) ? qMedia : '') || window.RADIO_MEDIA || '').replace(/\/$/, '');
   const LV = { clips: new Map(), at: 0, beat: 0 };  // live manifest, broadcast mode
+  const LIBPATH = 'lib/v1', LIB_DELAY = 5, LIB_WINDOW = 5;   // the clip library live radio plays from (server/broadcast.py `library`)
+  const LB = { sym: '', idx: null, moods: new Map(), segs: new Map(), reading: null };
   let API = false;                                   // a transmitter is reachable at /api and writes what doesn't exist yet
   const sesQ = () => `symbol=${S.sym}&date=${S.date}&speed=${S.speed}`;
   const apiJson = async url => {
@@ -83,7 +85,7 @@
       const key = S.mode === 'live' ? `live|${S.sym}` : `${S.sym}|${S.date}|${S.speed}`;
       if (key !== this.bkey) { this.bkey = key; this.ids.clear(); this.bufs.clear(); this.lastMeta = null; }
       this.reset(); const gen = this.gen;
-      if (S.mode === 'live') this.pumpLive(gen);
+      if (S.mode === 'live') (LB.idx && LB.sym === S.sym ? this.pumpLib(gen) : this.pumpLive(gen));
       else { this.hold = S.t * 60 / S.speed; this.next = Math.floor(this.hold / CFG.clipSeconds); this.pump(gen); }
     },
 
@@ -116,12 +118,13 @@
 
     schedule(c, startAC) {
       const ac = this.ac, now = ac.currentTime, { pre, main, post } = c.meta, endAC = startAC + main;
-      let when = startAC - pre, offset = 0;
+      const lead = c.meta.join === false ? 0 : pre;                               // a library segment from another mood has no shared pre-roll: start on its main
+      let when = startAC - lead, offset = 0;
       if (when < now + .03) { offset = now + .05 - when; when = now + .05; }      // joining mid-clip (seek, tune-in, late render)
-      if (offset >= pre + main - .2) return;
+      if (offset >= lead + main - .2) return;
       const src = ac.createBufferSource(), g = ac.createGain();
       src.buffer = c.buffer; src.connect(g); g.connect(this.master);
-      const joins = this.last && Math.abs(this.last.endAC - startAC) < .03 && offset === 0 && pre > 0;
+      const joins = this.last && Math.abs(this.last.endAC - startAC) < .03 && offset === 0 && lead > 0;
       g.gain.setValueAtTime(0, when);
       if (joins) {
         g.gain.linearRampToValueAtTime(1, startAC);
@@ -132,7 +135,7 @@
         g.gain.linearRampToValueAtTime(1, when + (this.last && this.last.endAC > now && offset === 0 ? Math.min(post, 2) : .06));
       }
       g.gain.setValueAtTime(1, Math.max(endAC, when + .1)); g.gain.linearRampToValueAtTime(0, endAC + post);
-      src.start(when, offset + (c.skip || 0)); src.stop(endAC + post + .05);
+      src.start(when, offset + pre - lead + (c.skip || 0)); src.stop(endAC + post + .05);
       const rec = { src, gain: g, startAC, endAC, meta: c.meta };
       src.onended = () => { const j = this.sched.indexOf(rec); if (j >= 0) this.sched.splice(j, 1); };
       this.sched.push(rec); this.last = rec;
@@ -174,15 +177,44 @@
           continue;
         }
         if (gen !== this.gen) return;
-        let startAC = this.ac.currentTime + ((k + 1) * L + D + S.extra - wallNow());
-        if (this.last && this.lastK === k - 1 && Math.abs(this.last.endAC - startAC) < .75) startAC = this.last.endAC;   // butt consecutive clips exactly: the two clocks disagree by a few ms
-        else if (this.last && startAC < this.ac.currentTime + .15 && S.extra < 150) {     // the clip came late: don't cut into it, let the broadcast run that much further behind
-          const add = this.ac.currentTime + .4 - startAC; S.extra += add; startAC += add; renderStatic();
-        }
-        this.schedule(c, startAC); this.lastK = k;
-        const a = k * L * 1000, b = (k + 1) * L * 1000, lt = S.liveTracks[S.liveTracks.length - 1];
-        if (lt && lt.mood === c.meta.mood && Math.abs(lt.e - a) < 50) lt.e = b; else S.liveTracks.push({ s: a, e: b, mood: c.meta.mood });
+        this.air(k, c, L, D);
         k++; this.trim(k);
+      }
+    },
+    air(k, c, L, D) {                                   // put interval k's music on air at its wall-clock slot
+      let startAC = this.ac.currentTime + ((k + 1) * L + D + S.extra - wallNow());
+      if (this.last && this.lastK === k - 1 && Math.abs(this.last.endAC - startAC) < .75) startAC = this.last.endAC;   // butt consecutive clips exactly: the two clocks disagree by a few ms
+      else if (this.last && startAC < this.ac.currentTime + .15 && S.extra < 150) {     // the clip came late: don't cut into it, let the broadcast run that much further behind
+        const add = this.ac.currentTime + .4 - startAC; S.extra += add; startAC += add; renderStatic();
+      }
+      this.schedule(c, startAC); this.lastK = k;
+      const a = k * L * 1000, b = (k + 1) * L * 1000, lt = S.liveTracks[S.liveTracks.length - 1];
+      if (lt && lt.mood === c.meta.mood && Math.abs(lt.e - a) < 50) lt.e = b; else S.liveTracks.push({ s: a, e: b, mood: c.meta.mood });
+    },
+
+    // Live from the library: nothing is generated. Every listener reads the same market data, works out the same
+    // mood for each interval, and plays the same pre-rendered segment. While the mood holds, segment n+1 continues
+    // segment n seamlessly; when it changes, the new mood's music fades in over the old one's ride-out.
+    async pumpLib(gen) {
+      const X = LB.idx, L = X.seconds, D = CFG.liveDelay, sym = S.sym;
+      const onAir = () => Math.floor((wallNow() - D - S.extra) / L) - 1;
+      let k = onAir();
+      while (gen === this.gen) {
+        const wait = (k + 1) * L + 1.2 - wallNow();                    // the last second of the interval has to be in the feed
+        if (wait > 0) { await sleep(Math.min(wait * 1000, 400)); continue; }
+        if (wallNow() > (k + 3) * L + D + S.extra) { k = onAir(); continue; }
+        let c;
+        try {
+          const mood = await libMood(k), n = X.moods[mood].count, j = ((k % n) + n) % n;
+          const seg = await libSeg(sym, mood, j);
+          const join = this.lastK === k - 1 && this.last && this.last.meta.mood === mood && j !== 0;
+          c = { ...seg, meta: { ...seg.meta, join, mode: join ? 'continue' : 'bridge' } };
+          libSeg(sym, mood, (j + 1) % n).catch(() => {});              // have the likely next one ready
+        } catch (e) { if (gen !== this.gen) return; await sleep(800); continue; }
+        if (gen !== this.gen) return;
+        this.lastMeta = c.meta;
+        this.air(k, c, L, D);
+        k++;
       }
     },
   };
@@ -197,7 +229,98 @@
     return S.liveTracks.map(x => ({ s: (x.s - t0) / 60000, e: (x.e - t0) / 60000, mood: x.mood })).filter(x => x.e > 0);
   }
 
+  // ---- the mood engine (server/mood.py), for live radio from the library
+  const sdOf = xs => { const m = xs.reduce((a, b) => a + b, 0) / xs.length; return Math.sqrt(Math.max(1e-12, xs.reduce((a, x) => a + (x - m) ** 2, 0) / xs.length)); };
+  const median = xs => { const v = [...xs].sort((a, b) => a - b), n = v.length; return n % 2 ? v[(n - 1) / 2] : (v[n / 2 - 1] + v[n / 2]) / 2; };
+  const classify = (rn, z) => rn > .75 ? (z > 1.35 ? 'breakout' : 'climb') : rn < -.75 ? (z > 1.35 ? 'selloff' : 'bleed') : z > 1.35 ? 'chop' : 'drift';
+  const fromBinance = k => ({ t: k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] });
+  function refOf(k, win = 10) {                         // the instrument's own typical minute: what "big" and "busy" are measured against
+    const r = k.map(c => c.o ? (c.c / c.o - 1) * 100 : 0), sds = r.map((_, i) => sdOf(r.slice(Math.max(0, i - win + 1), i + 1)));
+    const vols = k.map(c => c.v).filter(v => v > 0);
+    return { sd: Math.max(sds.length ? median(sds) : 0, 1e-6), vol: vols.length ? Math.max(median(vols), 1e-9) : 1 };
+  }
+  function windowOf(bars, ref) {
+    const n = bars.length, r = bars.map(b => b.o ? (b.c / b.o - 1) * 100 : 0);
+    const ret = (bars[n - 1].c / bars[0].o - 1) * 100, z = n > 1 ? sdOf(r) / ref.sd : Math.abs(r[0]) / ref.sd;
+    const rn = ret / (ref.sd * Math.sqrt(n)), rv = bars.reduce((a, b) => a + b.v, 0) / n / ref.vol;
+    return { ret, z, rn, rv, valence: 2 / (1 + Math.exp(-rn * .9)) - 1, tension: clamp((z - .4) / 2.2, 0, 1), energy: clamp(rv / 2.2, 0, 1), mood: classify(rn, z) };
+  }
+  function statsOf(k) {
+    const ref = refOf(k), out = { ret: [], z: [], rv: [], valence: [], tension: [], energy: [] };
+    k.forEach((_, i) => { const w = windowOf(k.slice(Math.max(0, i - CFG.window + 1), i + 1), ref); for (const x in out) out[x].push(w[x]); });
+    return out;
+  }
+  // Mood of the LIB_WINDOW minutes ending at T, from one-second candles regrouped into minutes that end exactly at T.
+  function readingAt(sec, T, ref) {
+    const bars = []; let lastC = null;
+    for (let j = LIB_WINDOW - 1; j >= 0; j--) {
+      const a = T - 60000 * (j + 1), b = T - 60000 * j, xs = sec.filter(c => c.t >= a && c.t < b);
+      if (xs.length) { bars.push({ o: xs[0].o, c: xs[xs.length - 1].c, v: xs.reduce((s, c) => s + c.v, 0) }); lastC = xs[xs.length - 1].c; }
+      else if (lastC !== null) bars.push({ o: lastC, c: lastC, v: 0 });
+    }
+    return bars.length ? windowOf(bars, ref) : null;
+  }
+  // The mood for interval k depends only on trades before the interval ended, so every listener gets the same answer.
+  async function libMood(k) {
+    if (LB.moods.has(k)) return LB.moods.get(k);
+    const L = LB.idx.seconds, T = (k + 1) * L * 1000, sym = S.sym;
+    const r = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${st().pair}&interval=1s&limit=1000`, { cache: 'no-store' });
+    if (!r.ok) throw new Error('market feed ' + r.status);
+    const sec = (await r.json()).map(fromBinance);
+    if (sym !== S.sym || !sec.length || sec[sec.length - 1].t < T - 5000) throw new Error('market feed is behind');
+    const ref = refOf(S.k.filter(c => c.t + 60000 <= T).slice(-300));
+    let mood = null, raw = null, w = null;
+    for (let i = k - 8; i <= k; i++) {                  // quiet moods have to read twice in a row; breakouts and sell-offs cut in at once
+      const x = readingAt(sec, (i + 1) * L * 1000, ref); if (!x) continue;
+      if (mood === null || x.mood === 'breakout' || x.mood === 'selloff' || x.mood === raw) mood = x.mood;
+      raw = x.mood; w = x;
+    }
+    if (!mood) throw new Error('no trades');
+    LB.moods.set(k, mood); LB.reading = w;
+    for (const j of LB.moods.keys()) if (j < k - 50) LB.moods.delete(j);
+    return mood;
+  }
+  function libSeg(sym, mood, j) {
+    const key = `${sym}/${mood}/${String(j).padStart(3, '0')}`, X = LB.idx;
+    if (!LB.segs.has(key)) {
+      const p = (async () => {
+        const r = await fetch(`${MEDIA}/${LIBPATH}/${key}.mp3`);
+        if (!r.ok) throw new Error('segment ' + r.status);
+        const buffer = await P.ac.decodeAudioData(await r.arrayBuffer());
+        const extra = buffer.length - Math.round((X.pre + X.seconds + X.post) * buffer.sampleRate);
+        return { buffer, skip: extra > 600 ? 1105 / buffer.sampleRate : 0, meta: { id: key, idx: j, mood, pre: X.pre, main: X.seconds, post: X.post, cached: true, ...X.moods[mood] } };
+      })();
+      p.catch(() => LB.segs.delete(key));
+      LB.segs.set(key, p);
+      for (const old of LB.segs.keys()) { if (LB.segs.size <= 8) break; LB.segs.delete(old); }
+    }
+    return LB.segs.get(key);
+  }
+  async function libIndex() {
+    const sym = S.sym;
+    if (LB.sym !== sym) {
+      const idx = await fetch(`${MEDIA}/${LIBPATH}/${sym}/index.json`).then(r => r.ok ? r.json() : null).catch(() => null);
+      if (sym !== S.sym) return null;
+      LB.sym = sym; LB.idx = idx; LB.moods.clear(); LB.segs.clear();
+    }
+    return LB.idx;
+  }
+
   async function pollLive(tok) {
+    if (MEDIA && st().pair && await libIndex()) {       // library radio: the only thing fetched while live is market data
+      if (tok !== S.tok) return;
+      S.liveL = LB.idx.seconds; CFG.liveDelay = LIB_DELAY; LV.at = Date.now();
+      if (!S.N) {
+        const r = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${st().pair}&interval=1m&limit=360`);
+        if (!r.ok) throw new Error('The market feed is not answering. Try again in a moment.');
+        const k = (await r.json()).map(fromBinance);
+        if (tok !== S.tok) return;
+        S.k = k; S.N = k.length;
+      }
+      S.stats = statsOf(S.k);
+      return;
+    }
+    if (tok !== S.tok) return;
     if (MEDIA) {
       const offAir = `${S.sym} radio is off air right now: the live transmitter isn't running. The storied sessions are always on.`;
       LV.at = Date.now();

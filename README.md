@@ -77,8 +77,8 @@ container, which starts on the first request and stops ten minutes after the las
 
 - **Any ticker, any finished day.** A session that is not in the bucket yet is written the first time someone
   plays it, front to back, and published as it goes. Later listeners get the same files.
-- **Live while someone listens.** The player tells the transmitter it is tuned in; the station goes off air
-  a few minutes after the last listener leaves. The first listener waits under a minute for music.
+- **Live radio generates nothing.** It plays from a library rendered once (see below). A station without a
+  library falls back to generating while someone listens.
 - **A daily budget.** `MAX_CLIPS_PER_DAY` (default 3000, at 8 API credits a clip) caps new generation.
 
 The same service runs locally as a stand-in for the deployed site:
@@ -94,6 +94,21 @@ because the API's response time varies:
 SA3_DIT=medium .venv/bin/python -m server.broadcast sessions      # the storied sessions
 SA3_DIT=medium .venv/bin/python -m server.broadcast live BTC ETH SOL
 ```
+
+### Live radio: the clip library
+
+Live radio is live against the market, not live-generated. For every station and mood the library holds one
+long piece of music cut into 12-second segments, where each segment picks up exactly where the last stopped:
+
+```bash
+SA3_DIT=medium .venv/bin/python -m server.broadcast library BTC ETH SOL     # ~10 min of music per mood
+```
+
+The player reads one-second candles straight from the exchange, works out the mood of each 12-second interval
+from the five minutes before it, and plays that mood's next segment about 5 seconds after the interval closes.
+The mood depends only on trades that have already happened, so every listener computes the same answer and
+hears the same broadcast, with no server and no generation cost. While a mood holds the music runs on
+seamlessly; when it changes, the new mood fades in over the old one.
 
 To hear the broadcast files before uploading anything, run the studio server and open
 `http://localhost:4173/?media=/media`.

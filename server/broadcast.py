@@ -3,6 +3,7 @@
     python -m server.broadcast sessions                 every storied session (at 30x)
     python -m server.broadcast session BTC 2020-03-12   one replay session   [--speed 30]
     python -m server.broadcast live BTC ETH SOL         live radio, until stopped
+    python -m server.broadcast library BTC ETH SOL      the clip library live radio plays from   [--clips 20]
     python -m server.broadcast site                     the static website -> dist/site
     python -m server.broadcast cors                     allow browsers to read the R2 bucket (once)
 
@@ -13,6 +14,8 @@ R2_SECRET_ACCESS_KEY and R2_BUCKET are set (environment or .env).
     replay/BTC_2020-03-12_30x/session.json + one .mp3 per clip
     live/BTC/now.json                  the rolling tape, mood readings and the last few clips
     live/BTC/<k>-<id>.mp3
+    lib/v1/BTC/index.json              the library: for each mood, one long piece of music cut into short segments
+    lib/v1/BTC/<mood>/<n>.mp3
 
 Every listener fetches the same files, so everyone hears the same broadcast, and the audio never
 passes through a server of ours: listener count changes the CDN's load, not ours.
@@ -230,6 +233,49 @@ async def run_live(store: Store, app, symbols: list[str]):
         print("\n[live] off air", flush=True)
 
 
+# ------------------------------------------------------------------ library
+LIB = "lib/v1"                                        # bump the version when segments change: the files are cached forever
+
+
+async def render_library(store: Store, app, symbol: str, clips: int):
+    """For each mood, one continuous piece (a chain of clips, each continuing the last) cut into half-clip segments.
+
+    Segment n+1 picks up exactly where segment n stops, so live radio can stay in a mood seamlessly and
+    change mood at any segment boundary. Each file is [pre-roll | segment | post-roll], like a clip."""
+    import numpy as np
+    from .engine import MAIN, POST, PRE, SAMPLE_RATE, SPL, from_wav, to_wav
+    from .mood import MOODS
+    st = app.station(symbol)
+    seg, pre_n, post_n = (MAIN // 2) * SPL, PRE * SPL, POST * SPL
+    index = {"symbol": symbol, "seconds": seg / SAMPLE_RATE, "pre": pre_n / SAMPLE_RATE, "post": post_n / SAMPLE_RATE, "moods": {}}
+    for mood in MOODS:
+        folder = app.AUDIO / f"lib_{symbol}_{mood}_{app.engine.dit_name}"
+        prev, piece, t0 = "", None, time.time()
+        for i in range(clips):
+            resp = await app.produce(folder, i, mood, prev, st, {})
+            meta = clip_meta(resp)
+            prev = meta["id"]
+            a = from_wav(resp.body)
+            p, m = round(meta["pre"] * SAMPLE_RATE), round(meta["main"] * SAMPLE_RATE)
+            if piece is None:
+                piece = a[:, :m]
+            else:
+                if p:                                             # the clip re-renders the end of the last one: blend across it
+                    up = np.linspace(0, 1, p, dtype=np.float32)
+                    piece[:, -p:] = piece[:, -p:] * (1 - up) + a[:, :p] * up
+                piece = np.concatenate([piece, a[:, p:p + m]], axis=1)
+            if i == clips - 1:
+                piece = np.concatenate([piece, a[:, p + m:p + m + post_n]], axis=1)
+        count = (piece.shape[1] - post_n) // seg
+        padded = np.concatenate([np.zeros((2, pre_n), np.float32), piece], axis=1)
+        for j in range(count):
+            mp3 = await asyncio.to_thread(to_mp3, to_wav(padded[:, j * seg:j * seg + pre_n + seg + post_n]))
+            await asyncio.to_thread(store.put, f"{LIB}/{symbol}/{mood}/{j:03d}.mp3", mp3, IMMUTABLE)
+        index["moods"][mood] = {"count": count, "bpm": meta["bpm"], "fixed": meta["fixed"], "driven": meta["driven"]}
+        print(f"[library] {symbol} {mood}: {count} segments, {count * seg / SAMPLE_RATE / 60:.1f} min  ({time.time() - t0:.0f}s)", flush=True)
+    store.put(f"{LIB}/{symbol}/index.json", json.dumps(index).encode(), SHORT)
+
+
 # ------------------------------------------------------------------ site
 def build_site():
     import subprocess
@@ -244,6 +290,8 @@ def main():
     p = sub.add_parser("session")
     p.add_argument("symbol"), p.add_argument("date"), p.add_argument("--speed", type=int, default=30)
     sub.add_parser("live").add_argument("symbols", nargs="+")
+    p = sub.add_parser("library")
+    p.add_argument("symbols", nargs="+"), p.add_argument("--clips", type=int, default=20)
     sub.add_parser("site")
     sub.add_parser("cors")
     a = ap.parse_args()
@@ -264,6 +312,9 @@ def main():
         elif a.cmd == "session":
             await render_session(store, app, a.symbol.upper(), a.date, a.speed)
             write_index(store, app)
+        elif a.cmd == "library":
+            for s in a.symbols:
+                await render_library(store, app, s.upper(), a.clips)
         else:
             await run_live(store, app, [s.upper() for s in a.symbols])
 
