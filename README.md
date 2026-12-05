@@ -1,4 +1,6 @@
-# Stock Market Radio
+# Stonks FM
+
+Live at [stonksfm.com](https://stonksfm.com). (The repository and the Cloudflare Worker keep the working name, `stock-market-radio`.)
 
 Pick a market and a day, and hear it. The music follows the tape minute by minute: rallies sound
 triumphant, sell-offs sound tense, quiet stretches drift. Audio is written by Stable Audio 3.

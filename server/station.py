@@ -43,7 +43,7 @@ MAX_CLIPS_PER_DAY = int(os.environ.get("MAX_CLIPS_PER_DAY") or 3000)      # gene
 MEDIA_URL = (os.environ.get("MEDIA_URL") or "").rstrip("/")
 PARTIAL = "public, max-age=5"
 
-app = FastAPI(title="Stock Market Radio transmitter")
+app = FastAPI(title="Stonks FM transmitter")
 
 
 # ------------------------------------------------------------------ budget

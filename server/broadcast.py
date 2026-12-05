@@ -284,7 +284,7 @@ def build_site():
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Stock Market Radio transmitter")
+    ap = argparse.ArgumentParser(description="Stonks FM transmitter")
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("sessions").add_argument("--speed", type=int, default=30)
     p = sub.add_parser("session")

@@ -1,4 +1,4 @@
-"""Stock Market Radio server.
+"""Stonks FM studio server.
 
     .venv/bin/python -m uvicorn server.app:app --port 4173
 
@@ -48,7 +48,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Stock Market Radio", lifespan=lifespan)
+app = FastAPI(title="Stonks FM", lifespan=lifespan)
 
 
 def station(symbol: str) -> dict:
