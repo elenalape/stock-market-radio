@@ -13,5 +13,6 @@
   ],
   "durable_objects": { "bindings": [{ "name": "TRANSMITTER", "class_name": "Transmitter" }] },
   "exports": { "Transmitter": { "type": "durable-object", "storage": "sqlite" } },
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "observability": { "enabled": true }
 }

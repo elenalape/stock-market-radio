@@ -21,7 +21,7 @@ export class Transmitter extends DurableObject {
       return Response.json({
         container: c ? { running: c.running, images: Object.keys(c.images ?? {}) } : null,
         settings: Object.fromEntries(PASS.map(n => [n, Boolean(this.env[n])])),
-        lastExit: this.lastExit ?? null, lastError: this.lastError ?? null,
+        lastExit: this.lastExit ?? null, lastError: this.lastError ?? null, build: this.env.CF_VERSION_METADATA?.id ?? null,
       });
     }
     if (Date.now() > this.okUntil) {
@@ -46,8 +46,19 @@ export class Transmitter extends DurableObject {
 
   async ready() {
     const container = this.ctx.container;
+    const build = this.env.CF_VERSION_METADATA?.id ?? "";
+    if (container.running && build) {                           // a deploy does not restart a running container: do it here
+      try {
+        const r = await container.getTcpPort(PORT).fetch("http://container/api/health", { signal: AbortSignal.timeout(3000) });
+        const h = await r.json();
+        if (r.ok && h.build !== build) {
+          await container.destroy();
+          for (let i = 0; i < 50 && container.running; i++) await scheduler.wait(100);
+        }
+      } catch (e) { /* not answering: the wait below deals with it */ }
+    }
     if (!container.running) {
-      const env = { SA3_ENGINE: "api" };
+      const env = { SA3_ENGINE: "api", BUILD_ID: build };
       for (const name of PASS) if (this.env[name]) env[name] = String(this.env[name]);
       this.lastExit = null;
       container.start({ image: container.images.base, instance: "standard-1", enableInternet: true, env });

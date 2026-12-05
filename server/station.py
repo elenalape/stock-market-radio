@@ -239,7 +239,7 @@ async def live(symbol: str):
 
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "engine": ENGINE, "live": sorted(_live), "sessions": len(_sessions), "clipsToday": budget.used}
+    return {"ok": True, "build": os.environ.get("BUILD_ID", ""), "liveDelay": LIVE_DELAY, "engine": ENGINE, "live": sorted(_live), "sessions": len(_sessions), "clipsToday": budget.used}
 
 
 # ------------------------------------------------------------------ local stand-in for the deployed site
