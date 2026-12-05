@@ -15,10 +15,23 @@ export class Transmitter extends DurableObject {
   }
 
   async fetch(request) {
-    if (Date.now() > this.okUntil) {
-      await (this.starting ??= this.ready().finally(() => { this.starting = undefined; }));
-    }
     const url = new URL(request.url);
+    if (url.pathname === "/api/diag") {              // why the transmitter is or isn't up. Names and states only, never values
+      const c = this.ctx.container;
+      return Response.json({
+        container: c ? { running: c.running, images: Object.keys(c.images ?? {}) } : null,
+        settings: Object.fromEntries(PASS.map(n => [n, Boolean(this.env[n])])),
+        lastExit: this.lastExit ?? null, lastError: this.lastError ?? null,
+      });
+    }
+    if (Date.now() > this.okUntil) {
+      try {
+        await (this.starting ??= this.ready().finally(() => { this.starting = undefined; }));
+      } catch (e) {
+        this.lastError = String(e?.message ?? e);
+        return Response.json({ detail: "The transmitter could not be started.", reason: this.lastError, exit: this.lastExit ?? null }, { status: 503 });
+      }
+    }
     url.protocol = "http:";
     url.host = "container";
     const forwarded = new Request(url, request);
@@ -36,19 +49,25 @@ export class Transmitter extends DurableObject {
     if (!container.running) {
       const env = { SA3_ENGINE: "api" };
       for (const name of PASS) if (this.env[name]) env[name] = String(this.env[name]);
+      this.lastExit = null;
       container.start({ image: container.images.base, instance: "standard-1", enableInternet: true, env });
+      container.monitor().then(() => { this.lastExit = "exited cleanly"; }, e => { this.lastExit = `${e?.message ?? e} (exit code ${e?.exitCode ?? "?"})`; });
     }
     await container.setInactivityTimeout(IDLE_MS);
     const port = container.getTcpPort(PORT);
     for (let attempt = 0; attempt < 150; attempt++) {           // "running" only means start was requested
+      let why = "";
       try {
         const r = await port.fetch("http://container/api/health", { signal: AbortSignal.timeout(1000) });
         await r.body?.cancel();
         if (r.ok) { this.okUntil = Date.now() + 30000; return; }
-      } catch (e) { /* not listening yet */ }
+        why = `health answered ${r.status}`;
+      } catch (e) { why = String(e?.message ?? e); }
+      if (this.lastExit) throw new Error(`The container stopped while starting: ${this.lastExit}`);
+      this.lastTry = why;
       await scheduler.wait(200);
     }
-    throw new Error("The transmitter did not start");
+    throw new Error(`The transmitter did not answer within 3 minutes (last attempt: ${this.lastTry})`);
   }
 }
 
@@ -61,7 +80,7 @@ export default {
       try {
         return await env.TRANSMITTER.getByName("main").fetch(request);
       } catch (e) {
-        return Response.json({ detail: "The transmitter could not be started." }, { status: 503 });
+        return Response.json({ detail: "The transmitter could not be started.", reason: String(e?.message ?? e) }, { status: 503 });
       }
     }
     return env.ASSETS.fetch(request);
