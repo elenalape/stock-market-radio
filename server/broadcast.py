@@ -192,7 +192,7 @@ async def live_step(store: Store, app, s: str, k: int, state: dict, delay: float
     fresh = not meta.pop("cached", False)
     state["prev"] = meta["id"]
     key = f"live/{s}/{meta['id']}.mp3"
-    await asyncio.to_thread(store.put, key, to_mp3(resp.body), IMMUTABLE)
+    await asyncio.to_thread(store.put, key, await asyncio.to_thread(to_mp3, resp.body), IMMUTABLE)
     state["recent"].append({**meta, "k": k, "file": f"{meta['id']}.mp3"})
     state["stored"].append(key)
     while len(state["stored"]) > LIVE_STORE:

@@ -61,7 +61,7 @@ export class Transmitter extends DurableObject {
       const env = { SA3_ENGINE: "api", BUILD_ID: build };
       for (const name of PASS) if (this.env[name]) env[name] = String(this.env[name]);
       this.lastExit = null;
-      container.start({ image: container.images.base, instance: "standard-1", enableInternet: true, env });
+      container.start({ image: container.images.base, instance: "standard-3", enableInternet: true, env });
       container.monitor().then(() => { this.lastExit = "exited cleanly"; }, e => { this.lastExit = `${e?.message ?? e} (exit code ${e?.exitCode ?? "?"})`; });
     }
     await container.setInactivityTimeout(IDLE_MS);
