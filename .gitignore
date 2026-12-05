@@ -8,3 +8,5 @@ __pycache__/
 dist/
 # saved market data: the stock source does not allow redistribution
 data/
+node_modules/
+.wrangler/

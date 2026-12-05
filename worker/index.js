@@ -1,0 +1,69 @@
+// The public site's only server code. Static files are served by Cloudflare directly; requests under /api/
+// go to the transmitter, a Python service (server/station.py) running in a container that wakes on demand
+// and stops ten minutes after the last request.
+import { DurableObject } from "cloudflare:workers";
+
+const PORT = 8080;
+const IDLE_MS = 10 * 60 * 1000;
+const PASS = ["STABILITY_API_KEY", "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET", "MAX_CLIPS_PER_DAY", "LIVE_DELAY"];
+
+export class Transmitter extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.okUntil = 0;
+    if (ctx.container?.running) void ctx.blockConcurrencyWhile(() => ctx.container.setInactivityTimeout(IDLE_MS));
+  }
+
+  async fetch(request) {
+    if (Date.now() > this.okUntil) {
+      await (this.starting ??= this.ready().finally(() => { this.starting = undefined; }));
+    }
+    const url = new URL(request.url);
+    url.protocol = "http:";
+    url.host = "container";
+    const forwarded = new Request(url, request);
+    forwarded.headers.delete("host");
+    try {
+      return await this.ctx.container.getTcpPort(PORT).fetch(forwarded);
+    } catch (e) {
+      this.okUntil = 0;
+      return Response.json({ detail: "The transmitter is restarting. Try again in a moment." }, { status: 503 });
+    }
+  }
+
+  async ready() {
+    const container = this.ctx.container;
+    if (!container.running) {
+      const env = { SA3_ENGINE: "api" };
+      for (const name of PASS) if (this.env[name]) env[name] = String(this.env[name]);
+      container.start({ image: container.images.base, instance: "standard-1", enableInternet: true, env });
+    }
+    await container.setInactivityTimeout(IDLE_MS);
+    const port = container.getTcpPort(PORT);
+    for (let attempt = 0; attempt < 150; attempt++) {           // "running" only means start was requested
+      try {
+        const r = await port.fetch("http://container/api/health", { signal: AbortSignal.timeout(1000) });
+        await r.body?.cancel();
+        if (r.ok) { this.okUntil = Date.now() + 30000; return; }
+      } catch (e) { /* not listening yet */ }
+      await scheduler.wait(200);
+    }
+    throw new Error("The transmitter did not start");
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const { pathname } = new URL(request.url);
+    if (pathname === "/api/config") return Response.json({ api: true }, { headers: { "cache-control": "no-store" } });
+    if (pathname.startsWith("/api/")) {
+      if (request.method !== "GET") return new Response(null, { status: 405 });
+      try {
+        return await env.TRANSMITTER.getByName("main").fetch(request);
+      } catch (e) {
+        return Response.json({ detail: "The transmitter could not be started." }, { status: 503 });
+      }
+    }
+    return env.ASSETS.fetch(request);
+  },
+};

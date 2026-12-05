@@ -1,0 +1,9 @@
+.git
+.env
+.venv
+.claude
+vendor
+cache
+dist
+data
+node_modules

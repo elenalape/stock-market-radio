@@ -23,7 +23,15 @@
   // Set: plain files written by the transmitter (server/broadcast.py) and served by a CDN, the same for every listener.
   const qMedia = new URLSearchParams(location.search).get('media') || '';
   const MEDIA = ((/^\/[^\/]/.test(qMedia) ? qMedia : '') || window.RADIO_MEDIA || '').replace(/\/$/, '');
-  const LV = { clips: new Map(), at: 0 };          // live manifest, broadcast mode
+  const LV = { clips: new Map(), at: 0, beat: 0 };  // live manifest, broadcast mode
+  let API = false;                                   // a transmitter is reachable at /api and writes what doesn't exist yet
+  const sesQ = () => `symbol=${S.sym}&date=${S.date}&speed=${S.speed}`;
+  const apiJson = async url => {
+    const r = await fetch(url, { cache: 'no-store' });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(d.detail || 'The transmitter is not answering.'); e.status = r.status; throw e; }
+    return d;
+  };
 
   // ------------------------------------------------------------------ state
   let CFG = null;
@@ -81,7 +89,12 @@
     async get(i) {
       if (this.bufs.has(i)) return this.bufs.get(i);
       const prev = this.ids.get(i - 1) || '';
-      const entry = MEDIA ? (S.mode === 'live' ? LV.clips.get(i) : S.audio[i]) : null;
+      let entry = MEDIA ? (S.mode === 'live' ? LV.clips.get(i) : S.audio[i]) : null;
+      if (MEDIA && !entry && API && S.mode !== 'live') {
+        const key = this.bkey, d = await apiJson(`/api/clip?${sesQ()}&i=${i}`);
+        if (key === this.bkey && d.audio.length > S.audio.length) S.audio = d.audio;
+        entry = key === this.bkey ? S.audio[i] : null;
+      }
       if (MEDIA && !entry) { const e = new Error('clip not published'); e.status = 425; throw e; }
       const url = MEDIA ? `${MEDIA}/${S.mode === 'live' ? 'live/' + S.sym : S.base}/${entry.file}`
         : S.mode === 'live' ? `/api/live/clip?symbol=${S.sym}&k=${i}&prev=${prev}` : `/api/clip?symbol=${S.sym}&date=${S.date}&speed=${S.speed}&i=${i}&prev=${prev}`;
@@ -131,7 +144,7 @@
         if (i >= S.clips.length) return;
         if (!this.stalled && i * L - this.pos() > 2.2 * L) { await sleep(300); continue; }
         let c;
-        try { c = await this.get(i); } catch (e) { if (gen !== this.gen) return; await sleep(1500); continue; }
+        try { c = await this.get(i); } catch (e) { if (gen !== this.gen) return; if (e.status === 429 || e.status === 400) { S.error = e.message; S.playing = false; this.reset(); renderStatic(); return; } await sleep(e.status === 425 ? 300 : 1500); continue; }
         if (gen !== this.gen) return;
         if (this.stalled) { this.origin = this.ac.currentTime + .08 - this.hold; this.stalled = false; }
         this.schedule(c, this.origin + i * L);
@@ -182,11 +195,19 @@
     if (MEDIA) {
       const offAir = `${S.sym} radio is off air right now: the live transmitter isn't running. The storied sessions are always on.`;
       LV.at = Date.now();
-      const r = await fetch(`${MEDIA}/live/${S.sym}/now.json`);
-      if (!r.ok) throw new Error(offAir);
-      const d = await r.json();
+      if (API && Date.now() - LV.beat > 40000) {                       // tell the transmitter someone is listening
+        LV.beat = Date.now();
+        const b = await apiJson(`/api/live?symbol=${S.sym}`).catch(e => { LV.beat = 0; if (e.status === 429 || e.status === 400) throw e; return null; });
+        if (b) CFG.liveDelay = b.liveDelay;
+        if (tok !== S.tok) return;
+      }
+      const r = await fetch(`${MEDIA}/live/${S.sym}/now.json`, API ? { cache: 'no-store' } : {});
+      const d = r.ok ? await r.json() : null;
       if (tok !== S.tok) return;
-      if (wallNow() * 1000 - d.now > 4 * CFG.clipSeconds * 1000) throw new Error(offAir);
+      if (!d || wallNow() * 1000 - d.now > 4 * CFG.clipSeconds * 1000) {
+        if (!API) throw new Error(offAir);
+        return;                                                        // the station is starting up: keep asking
+      }
       CFG.liveDelay = d.liveDelay;
       for (const c of d.clips) LV.clips.set(c.k, c);
       for (const k of LV.clips.keys()) if (k < d.clips[0].k) LV.clips.delete(k);
@@ -203,13 +224,19 @@
   let liveTimer = null;
   function liveLoop(tok) {
     clearInterval(liveTimer);
-    liveTimer = setInterval(() => { if (tok !== S.tok || S.mode !== 'live') return clearInterval(liveTimer); pollLive(tok).catch(() => {}); }, MEDIA ? 8000 : 4000);
+    liveTimer = setInterval(async () => {
+      if (tok !== S.tok || S.mode !== 'live') return clearInterval(liveTimer);
+      if (MEDIA && S.N && Date.now() - LV.at < 7500) return;
+      const had = S.N;
+      try { await pollLive(tok); } catch (e) { if (tok === S.tok && !had) { S.error = e.message; S.playing = false; renderStatic(); } return; }
+      if (tok === S.tok && !had && S.N) { S.snap = true; S.lastKey = ''; renderStatic(); if (S.playing) P.start(); }   // the station just came on air
+    }, MEDIA ? 2000 : 4000);
   }
 
   async function load(keepT) {
     const tok = ++S.tok;
     P.reset(); clearInterval(liveTimer);
-    S.error = null; S.loading = true; S.k = []; S.N = 0; S.liveTracks = []; S.lastKey = ''; LV.clips.clear();
+    S.error = null; S.loading = true; S.k = []; S.N = 0; S.liveTracks = []; S.lastKey = ''; LV.clips.clear(); LV.beat = 0;
     fmt = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: st().kind === 'crypto' ? 'UTC' : 'America/New_York' });
     renderStatic();
     try {
@@ -219,11 +246,12 @@
         let r;
         if (MEDIA) {
           const ses = archived(S.sym, S.date);
-          if (!ses) throw new Error(`${S.sym} on ${S.date} isn't in the archive. Pick one of the storied sessions above${CFG.live.length ? ', or switch to Live' : ''}.`);
-          if (!ses.speeds.includes(S.speed)) { S.speed = ses.speeds[0]; segOn('#speedSeg', S.speed); }
+          if (!ses && !API) throw new Error(`${S.sym} on ${S.date} isn't in the archive. Pick one of the storied sessions above${CFG.live.length ? ', or switch to Live' : ''}.`);
+          if (ses && !API && !ses.speeds.includes(S.speed)) { S.speed = ses.speeds[0]; segOn('#speedSeg', S.speed); }
           S.base = `replay/${S.sym}_${S.date}_${S.speed}x`;
-          r = await fetch(`${MEDIA}/${S.base}/session.json`);
-          if (!r.ok) throw new Error('That session could not be loaded.');
+          const stored = ses && ses.speeds.includes(S.speed);
+          r = await fetch(stored ? `${MEDIA}/${S.base}/session.json` : `/api/session?${sesQ()}`, stored ? {} : { cache: 'no-store' });
+          if (!r.ok) throw new Error(stored ? 'That session could not be loaded.' : (await r.json().catch(() => ({}))).detail || 'The transmitter is not answering.');
         } else {
           r = await fetch(`/api/session?symbol=${S.sym}&date=${S.date}&speed=${S.speed}`);
           if (!r.ok) throw new Error((await r.json()).detail || 'No data for that session');
@@ -442,7 +470,7 @@
     if (sym) S.sym = sym;
     if (date) S.date = date;
     if (S.mode === 'live' && st().kind !== 'crypto') setModeUI('replay');
-    if (MEDIA && S.mode === 'replay' && !date && !archived(S.sym, S.date) && archived(S.sym)) S.date = archived(S.sym).date;
+    if (MEDIA && !API && S.mode === 'replay' && !date && !archived(S.sym, S.date) && archived(S.sym)) S.date = archived(S.sym).date;
     else if (S.mode === 'replay' && st().kind !== 'crypto' && !date) S.date = lastWeekday(S.date >= utcDay() ? utcDay(-1) : S.date);
     load();
   }
@@ -464,9 +492,10 @@
     $('#closed').hidden = !S.error;
     if (S.error) { $('#closedMsg').textContent = S.error; $('#moodName').textContent = 'Off air'; $('#moodSince').textContent = 'Nothing to play for this session.'; $('#px').textContent = '—'; $('#chg').textContent = ''; $('#ohlc').innerHTML = ''; }
     else if (S.loading) { $('#moodName').textContent = 'Tuning…'; $('#moodSince').textContent = 'Fetching the tape.'; }
-    $('#closedBtn').hidden = live || !!MEDIA;
+    else if (live && !S.N) { $('#moodName').textContent = 'Warming up…'; $('#moodSince').textContent = 'The transmitter is starting. Music follows in under a minute.'; }
+    $('#closedBtn').hidden = live || (MEDIA && !API);
     const ses = MEDIA && archived(S.sym, S.date);
-    [...$('#speedSeg').children].forEach(b => b.disabled = live || (MEDIA && !(ses && ses.speeds.includes(+b.dataset.v))));
+    [...$('#speedSeg').children].forEach(b => b.disabled = live || (MEDIA && !API && !(ses && ses.speeds.includes(+b.dataset.v))));
     el.scrub.max = Math.max(1, S.N); el.scrub.disabled = live || !S.N;
     $('#scrubA').textContent = S.N ? hhmm(0) : '--:--';
     $('#scrubB').textContent = live ? 'now' : S.N ? (crypto && S.N === 1440 ? '24:00' : hhmm(S.N)) : '--:--';
@@ -540,7 +569,7 @@
   function renderBuf(t) {
     if (t - bufTick < 250) return; bufTick = t;
     if (S.error || !S.playing) return setBuf('off', S.error ? 'off air' : 'paused');
-    if (S.mode !== 'live' && MEDIA && P.stalled) return setBuf('wait', 'tuning in…', how);
+    if (S.mode !== 'live' && MEDIA && P.stalled) return setBuf('wait', S.audio.length < S.clips.length && P.next >= S.audio.length ? 'writing the next clip…' : 'tuning in…', how);
     const meta = P.lastMeta, how = meta ? (MEDIA ? 'from the broadcast' : meta.cached ? 'last clip from cache' : `last clip written in ${(meta.ms / 1000).toFixed(1)} s`) : '';
     if (S.mode === 'live') return P.current() ? setBuf('', 'live', how) : setBuf('wait', 'tuning in…', 'waiting for the next interval');
     if (P.stalled) return setBuf('wait', 'writing the next clip…', how);
@@ -558,7 +587,7 @@
     $('#spoil').disabled = live; if (live) { S.spoilers = false; $('#spoil').checked = false; }
     [...$('#speedSeg').children].forEach(b => b.disabled = live);
   }
-  seg('#modeSeg', v => { if (v === S.mode) return; if (v === 'live' && (st().kind !== 'crypto' || (MEDIA && CFG.live.length && !CFG.live.includes(S.sym)))) S.sym = (MEDIA && CFG.live[0]) || 'BTC'; setModeUI(v); load(); });
+  seg('#modeSeg', v => { if (v === S.mode) return; if (v === 'live' && (st().kind !== 'crypto' || (MEDIA && !API && CFG.live.length && !CFG.live.includes(S.sym)))) S.sym = (MEDIA && !API && CFG.live[0]) || 'BTC'; setModeUI(v); load(); });
   seg('#srcSeg', v => { $('#srcAi').hidden = v !== 'ai'; $('#srcArtists').hidden = v !== 'artists'; });
   seg('#speedSeg', v => { if (+v === S.speed) return; S.speed = +v; load(S.t); });
 
@@ -620,7 +649,8 @@
   (async () => {
     CFG = await (await fetch(MEDIA ? MEDIA + '/index.json' : '/api/stations', { cache: 'no-cache' })).json();
     if (MEDIA) {
-      $('#search').closest('.field').hidden = true;                  // the archive holds fixed sessions; nothing renders on demand
+      API = await fetch('/api/config').then(r => r.ok && /json/.test(r.headers.get('content-type') || '') ? r.json() : null).then(d => !!(d && d.api)).catch(() => false);
+      $('#search').closest('.field').hidden = !API;                  // without a transmitter the archive holds fixed sessions only
       const first = CFG.sessions.find(x => x.speeds);
       if (first) { S.sym = first.t; S.date = first.date; S.speed = first.speeds.includes(30) ? 30 : first.speeds[0]; segOn('#speedSeg', S.speed); }
       else if (CFG.live.length) { S.sym = CFG.live[0]; setModeUI('live'); }

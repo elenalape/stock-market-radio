@@ -59,16 +59,39 @@ domain; the bucket's `r2.dev` address is rate-limited and uncached).
    SA3_DIT=medium .venv/bin/python -m server.broadcast sessions
    ```
    Renders are cached in `cache/audio`, so running it again only uploads.
-7. **Deploy the site** with Cloudflare Workers Builds, connected to this repository
-   (Workers & Pages → Create → Import a repository). In the project's Settings → Build:
+7. **Deploy the site and the hosted transmitter** with Cloudflare Workers Builds, connected to this
+   repository (Workers & Pages → Create → Import a repository). In the project's Settings → Build:
    build command `sh scripts/build-site.sh`, deploy command `npx wrangler deploy`, and under
-   *Build variables and secrets* add `MEDIA_URL=https://media.yourdomain.com`.
-   Every push to the production branch redeploys it. `wrangler.jsonc` tells Cloudflare to serve `dist/site`.
-   (`.venv/bin/python -m server.broadcast site` builds the same folder locally.)
-8. **Go live** whenever you want the live stations on air. They are on while this runs and "off air" otherwise:
-   ```bash
-   SA3_DIT=medium .venv/bin/python -m server.broadcast live BTC ETH SOL
-   ```
+   *Build variables and secrets* add `MEDIA_URL` (the bucket's public address).
+   Under Settings → Variables and Secrets add, as secrets: `STABILITY_API_KEY`, `R2_ACCOUNT_ID`,
+   `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`. Every push to the production branch redeploys.
+   This needs the Workers Paid plan, because the transmitter runs in a Cloudflare Container.
+
+### The hosted transmitter
+
+`wrangler.jsonc` deploys three things: the static site, a small Worker (`worker/index.js`), and a container
+running `server/station.py` with the Stability API as its audio engine. The Worker sends `/api/*` to the
+container, which starts on the first request and stops ten minutes after the last one.
+
+- **Any ticker, any finished day.** A session that is not in the bucket yet is written the first time someone
+  plays it, front to back, and published as it goes. Later listeners get the same files.
+- **Live while someone listens.** The player tells the transmitter it is tuned in; the station goes off air
+  a few minutes after the last listener leaves. The first listener waits under a minute for music.
+- **A daily budget.** `MAX_CLIPS_PER_DAY` (default 3000, at 8 API credits a clip) caps new generation.
+
+The same service runs locally as a stand-in for the deployed site:
+
+```bash
+SA3_ENGINE=api .venv/bin/python -m uvicorn server.station:app --port 8080
+```
+
+A Mac can still transmit with the local model (no credits), which is also the smoother option for live radio,
+because the API's response time varies:
+
+```bash
+SA3_DIT=medium .venv/bin/python -m server.broadcast sessions      # the storied sessions
+SA3_DIT=medium .venv/bin/python -m server.broadcast live BTC ETH SOL
+```
 
 To hear the broadcast files before uploading anything, run the studio server and open
 `http://localhost:4173/?media=/media`.
@@ -93,7 +116,9 @@ not count as bucket reads. Check Cloudflare's current pricing before relying on 
 | Path | What |
 |---|---|
 | `server/app.py` | Studio server: session plans, on-demand clips, live endpoints |
-| `server/broadcast.py` | Transmitter: renders sessions and live radio to files, uploads to R2, builds the site |
+| `server/broadcast.py` | Transmitter (command line): renders sessions and live radio to files, uploads to R2 |
+| `server/station.py` | Transmitter (service): renders on request, for the hosted site |
+| `worker/index.js`, `Dockerfile`, `wrangler.jsonc` | Cloudflare Worker and container that host the site and the service |
 | `server/mood.py` | Candles → valence / tension / energy → mood → prompt; stations and storied sessions |
 | `server/engine.py`, `server/api_engine.py` | Stable Audio 3, locally (MLX) or through the Stability API |
 | `server/market.py` | Minute candles |
