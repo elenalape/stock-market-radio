@@ -37,6 +37,7 @@ WINDOW = 10                      # minutes of tape behind every mood reading
 LIVE_MINUTES = 360
 
 engine = make_engine()
+LIVE_SECONDS = engine.live_clip_seconds          # live clips may be longer than replay clips (hosted transmitter)
 _plans: dict[tuple, dict] = {}
 _locks: dict[str, asyncio.Lock] = {}
 
@@ -101,7 +102,7 @@ async def plan_for(symbol: str, date: str, speed: int) -> dict:
 @app.get("/api/stations")
 async def stations():
     return {"stations": STATIONS, "moods": MOODS, "speeds": SPEEDS, "model": engine.dit_name, "label": engine.label, "liveDelay": engine.live_delay,
-            "clipSeconds": CLIP_SECONDS, "pre": PRE_SECONDS, "post": POST_SECONDS, "window": WINDOW, "sessions": SESSIONS}
+            "clipSeconds": CLIP_SECONDS, "liveClipSeconds": LIVE_SECONDS, "pre": PRE_SECONDS, "post": POST_SECONDS, "window": WINDOW, "sessions": SESSIONS}
 
 
 @app.get("/api/session")
@@ -135,7 +136,7 @@ async def live(symbol: str):
     except market.MarketError as e:
         raise HTTPException(502, str(e))
     return {"symbol": symbol, "candles": candles, "stats": stats_of(Series(candles, WINDOW)),
-            "now": int(time.time() * 1000), "clipSeconds": CLIP_SECONDS}
+            "now": int(time.time() * 1000), "clipSeconds": LIVE_SECONDS}
 
 
 @app.get("/api/live/clip")
@@ -145,7 +146,7 @@ async def live_clip(symbol: str, k: int, prev: str = ""):
     st = station(symbol)
     if st["kind"] != "crypto":
         raise HTTPException(400, "Live is only available for the 24/7 crypto stations")
-    end_ms, now = (k + 1) * CLIP_SECONDS * 1000, time.time() * 1000
+    end_ms, now = (k + 1) * LIVE_SECONDS * 1000, time.time() * 1000
     if end_ms > now + 500:
         raise HTTPException(425, "That interval hasn't finished yet")
     if end_ms < now - 3 * 60_000:
@@ -160,7 +161,7 @@ async def live_clip(symbol: str, k: int, prev: str = ""):
     if pm and pm["mood"] != mood and pm.get("pending") != mood:      # a new mood must show up twice before the station follows
         mood, pending = pm["mood"], w["mood"]
     prune(folder)
-    return await produce(folder, k, mood, prev, st, {"pending": pending, "reading": {x: round(w[x], 4) for x in ("ret", "z", "rv", "valence", "tension", "energy")}})
+    return await produce(folder, k, mood, prev, st, {"pending": pending, "reading": {x: round(w[x], 4) for x in ("ret", "z", "rv", "valence", "tension", "energy")}}, LIVE_SECONDS)
 
 
 # ------------------------------------------------------------------ rendering
@@ -179,7 +180,7 @@ def prune(folder: Path, keep_s: int = 1800):
             f.unlink(missing_ok=True)
 
 
-async def produce(folder: Path, idx: int, mood: str, prev: str, st: dict, extra: dict) -> Response:
+async def produce(folder: Path, idx: int, mood: str, prev: str, st: dict, extra: dict, seconds: float | None = None) -> Response:
     pm = read_meta(folder, prev)
     mode, tail = "fresh", None
     if pm and pm["idx"] == idx - 1 and (folder / f"{prev}.npy").exists():
@@ -199,7 +200,7 @@ async def produce(folder: Path, idx: int, mood: str, prev: str, st: dict, extra:
             fixed, driven, bpm = prompt_for(st, mood)
             seed = int(hashlib.sha1(f"{folder.name}|{cid}".encode()).hexdigest()[:8], 16) % (2 ** 31)
             try:
-                wav, new_tail, info = await asyncio.wrap_future(engine.submit(f"{fixed} {driven}", seed, tail))
+                wav, new_tail, info = await asyncio.wrap_future(engine.submit(f"{fixed} {driven}", seed, tail, seconds))
             except Exception as e:                       # noqa: BLE001
                 raise HTTPException(500, f"Generation failed: {e}")
             meta = {"id": cid, "idx": idx, "mood": mood, "mode": mode, "bpm": bpm, "fixed": fixed, "driven": driven, **info, **extra}

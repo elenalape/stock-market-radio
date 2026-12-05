@@ -42,7 +42,8 @@
   };
   const st = () => CFG.stations[S.sym] || { name: S.sym, kind: 'stock', freq: (88 + (hash(S.sym) % 200) / 10).toFixed(1), bpm: 118, flavor: 'Electronic', genre: 'Genre: Electronic', custom: true };
   const wallNow = () => (Date.now() + S.offset) / 1000;
-  const lagSeconds = () => CFG.clipSeconds + CFG.liveDelay + S.extra;
+  const liveL = () => S.liveL || CFG.liveClipSeconds || CFG.clipSeconds;      // live clips can be longer than replay clips
+  const lagSeconds = () => liveL() + CFG.liveDelay + S.extra;
   const archived = (sym, date) => CFG.sessions.find(x => x.t === sym && (!date || x.date === date) && (!MEDIA || x.speeds));
 
   let fmt = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' });
@@ -153,7 +154,7 @@
     },
 
     async pumpLive(gen) {                               // live: interval k can only be scored once it has happened
-      const L = CFG.clipSeconds, D = CFG.liveDelay, tok = S.tok;
+      const L = liveL(), D = CFG.liveDelay, tok = S.tok;
       const onAir = () => Math.floor((wallNow() - D - S.extra) / L) - 1;   // the interval whose music is playing right now
       let k = onAir();
       while (gen === this.gen) {
@@ -202,13 +203,14 @@
       if (API && Date.now() - LV.beat > 40000) {                       // tell the transmitter someone is listening
         LV.beat = Date.now();
         const b = await apiJson(`/api/live?symbol=${S.sym}`).catch(e => { LV.beat = 0; if (e.status === 429 || e.status === 400) throw e; return null; });
-        if (b) CFG.liveDelay = b.liveDelay;
+        if (b) { CFG.liveDelay = b.liveDelay; S.liveL = b.clipSeconds; }
         if (tok !== S.tok) return;
       }
       const r = await fetch(`${MEDIA}/live/${S.sym}/now.json`, API ? { cache: 'no-store' } : {});
       const d = r.ok ? await r.json() : null;
       if (tok !== S.tok) return;
-      if (!d || wallNow() * 1000 - d.now > 4 * CFG.clipSeconds * 1000) {
+      if (d) S.liveL = d.clipSeconds;
+      if (!d || wallNow() * 1000 - d.now > 3 * liveL() * 1000 + 30000) {
         if (!API) throw new Error(offAir);
         return;                                                        // the station is starting up: keep asking
       }
@@ -222,7 +224,7 @@
     if (!r.ok) throw new Error((await r.json()).detail || 'Live feed unavailable');
     const d = await r.json();
     if (tok !== S.tok) return;
-    S.offset = d.now - Date.now();
+    S.offset = d.now - Date.now(); S.liveL = d.clipSeconds;
     S.k = d.candles.map(toK); S.N = S.k.length; S.stats = d.stats;
   }
   let liveTimer = null;

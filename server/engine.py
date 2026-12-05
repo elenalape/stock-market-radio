@@ -47,6 +47,7 @@ POST_SECONDS = POST * LAT
 
 class Engine:
     live_delay = 5.0             # seconds between a live interval closing and its music going on air
+    live_clip_seconds = CLIP_SECONDS
 
     def __init__(self, dit: str | None = None, steps: int | None = None, cfg: float | None = None):
         self.dit_name = dit or os.environ.get("SA3_DIT", "sm-music")
@@ -62,8 +63,8 @@ class Engine:
         return tail[:, -CTX[mode]:]
 
     # -- public -----------------------------------------------------------------
-    def submit(self, prompt: str, seed: int, ctx: np.ndarray | None = None):
-        """Returns a concurrent Future of (wav_bytes, tail_latents, info)."""
+    def submit(self, prompt: str, seed: int, ctx: np.ndarray | None = None, seconds: float | None = None):
+        """Returns a concurrent Future of (wav_bytes, tail_latents, info). The clip length is fixed by the latent window."""
         return self._pool.submit(self._generate, prompt, seed, ctx)
 
     def warm(self):

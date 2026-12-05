@@ -53,6 +53,9 @@ class ApiEngine:
     dit_name = "api"
     label = "Stable Audio 3 · Stability API"
     live_delay = 26.0            # seconds allowed for a live clip to come back before it is due on air
+    # Live clips are long: a generation costs and takes about the same whatever its length, and the API manages
+    # roughly one every 12 s, so short clips cannot keep several stations on air.
+    live_clip_seconds = float(os.environ.get("SA3_LIVE_CLIP_SECONDS") or 60)
 
     def __init__(self):
         self.key = api_key()
@@ -72,29 +75,29 @@ class ApiEngine:
     def context(self, tail: np.ndarray, mode: str) -> np.ndarray:
         return tail[:, -round(CTX_SECONDS[mode] * SAMPLE_RATE):]
 
-    def submit(self, prompt: str, seed: int, ctx: np.ndarray | None = None):
+    def submit(self, prompt: str, seed: int, ctx: np.ndarray | None = None, seconds: float | None = None):
         fut: Future = Future()
-        self._queue.put((PRIORITY.get(), next(self._order), fut, prompt, seed, ctx))
+        self._queue.put((PRIORITY.get(), next(self._order), fut, prompt, seed, ctx, seconds or CLIP_SECONDS))
         return fut
 
     def _work(self):
         while True:
-            pr, _, fut, prompt, seed, ctx = self._queue.get()
+            pr, _, fut, prompt, seed, ctx, main = self._queue.get()
             if not fut.set_running_or_notify_cancel():       # the caller gave up while it was queued
                 note("dropped", 0, f"priority {pr}")
                 continue
             note("start", 0, f"priority {pr}, {'continue' if ctx is not None else 'fresh'}, {self._queue.qsize()} waiting")
             try:
-                fut.set_result(self._generate(prompt, seed, ctx))
+                fut.set_result(self._generate(prompt, seed, ctx, main))
             except BaseException as e:                       # noqa: BLE001
                 fut.set_exception(e)
 
-    def _generate(self, prompt: str, seed: int, ctx: np.ndarray | None):
+    def _generate(self, prompt: str, seed: int, ctx: np.ndarray | None, main: float = CLIP_SECONDS):
         last = None
         for attempt in range(3):                     # the service fails or stalls now and then; the same request usually works again
             t = time.time()
             try:
-                out = self._once(prompt, seed, ctx)
+                out = self._once(prompt, seed, ctx, main)
                 note("ok", time.time() - t, self._steps)
                 return out
             except (RuntimeError, httpx.HTTPError) as e:
@@ -105,10 +108,10 @@ class ApiEngine:
                 print(f"[api] attempt {attempt + 1} failed: {str(e)[:120]}", flush=True)
         raise RuntimeError(str(last))
 
-    def _once(self, prompt: str, seed: int, ctx: np.ndarray | None):
+    def _once(self, prompt: str, seed: int, ctx: np.ndarray | None, main: float = CLIP_SECONDS):
         t0 = time.time()
         k = 0.0 if ctx is None else ctx.shape[1] / SAMPLE_RATE
-        total = round(k + CLIP_SECONDS + POST_SECONDS, 2)
+        total = round(k + main + POST_SECONDS, 2)
         fields = {"prompt": prompt, "model": "stable-audio-3", "duration": str(total), "seed": str(seed % 4_000_000_000),
                   "output_format": "wav"}
         self._steps = ""
@@ -144,7 +147,7 @@ class ApiEngine:
 
         s = lambda sec: round(sec * SAMPLE_RATE)                      # noqa: E731
         pre = PRE_SECONDS if ctx is not None else 0.0
-        cut = audio[:, s(k - pre):s(k + CLIP_SECONDS + POST_SECONDS)]
-        tail = audio[:, s(k + CLIP_SECONDS - CTX_SECONDS["continue"]):s(k + CLIP_SECONDS)].copy()
+        cut = audio[:, s(k - pre):s(k + main + POST_SECONDS)]
+        tail = audio[:, s(k + main - CTX_SECONDS["continue"]):s(k + main)].copy()
         self.last_ms = (time.time() - t0) * 1000
-        return to_wav(cut), tail, {"pre": pre, "main": CLIP_SECONDS, "post": POST_SECONDS, "ms": round(self.last_ms)}
+        return to_wav(cut), tail, {"pre": pre, "main": main, "post": POST_SECONDS, "ms": round(self.last_ms)}

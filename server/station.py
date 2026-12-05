@@ -35,7 +35,7 @@ from . import app as studio  # noqa: E402  (reads the environment at import)
 store = broadcast.Store()
 store.local = store.s3 is None
 ENGINE = studio.engine.dit_name
-L = studio.CLIP_SECONDS
+L = studio.LIVE_SECONDS                           # length of a live clip
 LIVE_DELAY = float(os.environ.get("LIVE_DELAY") or max(broadcast.LIVE_DELAY, studio.engine.live_delay + 4))
 LIVE_IDLE = 150                                   # seconds without a listener before a live station goes off air
 MAX_CLIPS_PER_DAY = int(os.environ.get("MAX_CLIPS_PER_DAY") or 3000)      # generation budget (8 API credits a clip)

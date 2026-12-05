@@ -177,7 +177,7 @@ async def live_step(store: Store, app, s: str, k: int, state: dict, delay: float
     from fastapi import HTTPException
     from . import market
     from .mood import Series
-    L = app.CLIP_SECONDS
+    L = app.LIVE_SECONDS
     from .api_engine import PRIORITY
     token = PRIORITY.set(0)                                              # live goes to the front of the generation queue
     try:
@@ -207,7 +207,7 @@ async def live_step(store: Store, app, s: str, k: int, state: dict, delay: float
 
 
 async def run_live(store: Store, app, symbols: list[str]):
-    L = app.CLIP_SECONDS
+    L = app.LIVE_SECONDS
     for s in symbols:
         if app.station(s)["kind"] != "crypto":
             sys.exit(f"{s}: live radio is only for the 24/7 crypto stations")
