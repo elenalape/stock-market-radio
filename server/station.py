@@ -205,10 +205,10 @@ async def live_loop(symbol: str, ls: dict):
                 await asyncio.sleep(min(wait, 5))
                 continue
             await budget.check()
-            if await broadcast.live_step(store, studio, symbol, k, ls["state"], LIVE_DELAY, patience=L + LIVE_DELAY - 8):     # no use once its slot is nearly over
+            if await broadcast.live_step(store, studio, symbol, k, ls["state"], LIVE_DELAY, patience=L + LIVE_DELAY):          # listeners wait a little for a late clip, but not this long
                 await budget.spend()
             k += 1
-            if time.time() > (k + 1) * L + LIVE_DELAY + L / 2:      # the next clip could not make its slot: rejoin the present
+            if time.time() > (k + 1) * L + LIVE_DELAY + 2 * L:      # too far behind for listeners to wait: rejoin the present
                 k = int(time.time() // L) - 1
     except HTTPException as e:
         ls["error"] = e

@@ -38,11 +38,11 @@
   const S = {
     sym: 'BTC', date: utcDay(-1), mode: 'replay', speed: 30, spoilers: false, playing: false,
     k: [], N: 0, stats: null, clips: [], audio: [], base: '', per: 1, tracks: [], liveTracks: [], t: 0,
-    error: null, loading: true, offset: 0, ylo: 0, yhi: 1, snap: true, lastKey: '', tok: 0,
+    error: null, loading: true, offset: 0, extra: 0, ylo: 0, yhi: 1, snap: true, lastKey: '', tok: 0,
   };
   const st = () => CFG.stations[S.sym] || { name: S.sym, kind: 'stock', freq: (88 + (hash(S.sym) % 200) / 10).toFixed(1), bpm: 118, flavor: 'Electronic', genre: 'Genre: Electronic', custom: true };
   const wallNow = () => (Date.now() + S.offset) / 1000;
-  const lagSeconds = () => CFG.clipSeconds + CFG.liveDelay;
+  const lagSeconds = () => CFG.clipSeconds + CFG.liveDelay + S.extra;
   const archived = (sym, date) => CFG.sessions.find(x => x.t === sym && (!date || x.date === date) && (!MEDIA || x.speeds));
 
   let fmt = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' });
@@ -154,13 +154,13 @@
 
     async pumpLive(gen) {                               // live: interval k can only be scored once it has happened
       const L = CFG.clipSeconds, D = CFG.liveDelay, tok = S.tok;
-      const onAir = () => Math.floor((wallNow() - D) / L) - 1;        // the interval whose music is playing right now
+      const onAir = () => Math.floor((wallNow() - D - S.extra) / L) - 1;   // the interval whose music is playing right now
       let k = onAir();
       while (gen === this.gen) {
         const wait = (k + 1) * L + (MEDIA ? 1.5 : .3) - wallNow();
         if (wait > 0) { await sleep(Math.min(wait * 1000, 500)); continue; }
         if (MEDIA && !LV.clips.has(k)) {                               // not in the manifest yet: ask again, or move on if it never came
-          if (Math.max(-1, ...LV.clips.keys()) > k || wallNow() > (k + 2) * L + D) { k = Math.max(k + 1, onAir()); continue; }
+          if (Math.max(-1, ...LV.clips.keys()) > k || wallNow() > (k + 4) * L + D + S.extra) { k = Math.max(k + 1, onAir()); continue; }
           if (Date.now() - LV.at > 1200) await pollLive(tok).catch(() => {});
           if (gen !== this.gen) return;
           if (!LV.clips.has(k)) await sleep(600);
@@ -169,11 +169,15 @@
         let c;
         try { c = await this.get(k); } catch (e) {
           if (gen !== this.gen) return;
-          if (e.status === 410 || wallNow() > (k + 2) * L + D) { k = onAir(); this.ids.clear(); } else await sleep(700);
+          if (e.status === 410 || wallNow() > (k + 4) * L + D + S.extra) { k = onAir(); this.ids.clear(); } else await sleep(700);
           continue;
         }
         if (gen !== this.gen) return;
-        this.schedule(c, this.ac.currentTime + ((k + 1) * L + D - wallNow()));
+        let startAC = this.ac.currentTime + ((k + 1) * L + D + S.extra - wallNow());
+        if (this.last && startAC < this.ac.currentTime + .15 && S.extra < 150) {     // the clip came late: don't cut into it, let the broadcast run that much further behind
+          const add = this.ac.currentTime + .4 - startAC; S.extra += add; startAC += add; renderStatic();
+        }
+        this.schedule(c, startAC);
         const a = k * L * 1000, b = (k + 1) * L * 1000, lt = S.liveTracks[S.liveTracks.length - 1];
         if (lt && lt.mood === c.meta.mood && Math.abs(lt.e - a) < 50) lt.e = b; else S.liveTracks.push({ s: a, e: b, mood: c.meta.mood });
         k++; this.trim(k);
@@ -236,7 +240,7 @@
   async function load(keepT) {
     const tok = ++S.tok;
     P.reset(); clearInterval(liveTimer);
-    S.error = null; S.loading = true; S.k = []; S.N = 0; S.liveTracks = []; S.lastKey = ''; LV.clips.clear(); LV.beat = 0;
+    S.error = null; S.loading = true; S.k = []; S.N = 0; S.liveTracks = []; S.lastKey = ''; S.extra = 0; LV.clips.clear(); LV.beat = 0;
     fmt = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: st().kind === 'crypto' ? 'UTC' : 'America/New_York' });
     renderStatic();
     try {

@@ -178,12 +178,16 @@ async def live_step(store: Store, app, s: str, k: int, state: dict, delay: float
     from . import market
     from .mood import Series
     L = app.CLIP_SECONDS
+    from .api_engine import PRIORITY
+    token = PRIORITY.set(0)                                              # live goes to the front of the generation queue
     try:
         resp = await asyncio.wait_for(app.live_clip(s, k, state["prev"]), patience)
     except (HTTPException, asyncio.TimeoutError) as e:
+        PRIORITY.reset(token)
         print(f"[live] {s} interval {k}: {getattr(e, 'detail', 'took too long to write; skipped')}", flush=True)
         state["prev"] = ""
         return False
+    PRIORITY.reset(token)
     meta = json.loads(resp.headers["x-clip"])
     fresh = not meta.pop("cached", False)
     state["prev"] = meta["id"]

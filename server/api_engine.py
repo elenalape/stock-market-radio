@@ -8,10 +8,14 @@ The key is read from STABILITY_API_KEY (environment or the project's .env) and n
 """
 from __future__ import annotations
 
+import contextvars
 import io
+import itertools
 import os
+import queue
+import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
 from pathlib import Path
 
 import httpx
@@ -23,6 +27,7 @@ from .engine import CLIP_SECONDS, POST_SECONDS, PRE_SECONDS, SAMPLE_RATE, to_wav
 ROOT = Path(__file__).resolve().parent.parent
 BASE = "https://api.stability.ai/v2beta/audio"
 CTX_SECONDS = {"continue": 8.0, "bridge": 6.0}       # the API wants at least 6 s of source audio
+PRIORITY = contextvars.ContextVar("sa3_priority", default=1)      # 0 = live radio, which cannot wait; 1 = everything else
 
 
 def api_key() -> str | None:
@@ -39,13 +44,17 @@ def api_key() -> str | None:
 class ApiEngine:
     dit_name = "api"
     label = "Stable Audio 3 · Stability API"
-    live_delay = 40.0            # seconds allowed for a live clip to come back before it is due on air (the API is usually 5-15 s, sometimes far more)
+    live_delay = 26.0            # seconds allowed for a live clip to come back before it is due on air
 
     def __init__(self):
         self.key = api_key()
         if not self.key:
             raise RuntimeError("STABILITY_API_KEY is not set")
-        self._pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="sa3-api")
+        # One request at a time. Measured: a single generation takes ~5 s, but two or three sent together
+        # take 30-75 s each or fail, so anything concurrent is slower than a queue. Live clips jump the queue.
+        self._queue: queue.PriorityQueue = queue.PriorityQueue()
+        self._order = itertools.count()
+        threading.Thread(target=self._work, name="sa3-api", daemon=True).start()
         self._http = httpx.Client(timeout=30, headers={"authorization": f"Bearer {self.key}", "accept": "application/json"})
         self.last_ms = 0.0
 
@@ -56,7 +65,19 @@ class ApiEngine:
         return tail[:, -round(CTX_SECONDS[mode] * SAMPLE_RATE):]
 
     def submit(self, prompt: str, seed: int, ctx: np.ndarray | None = None):
-        return self._pool.submit(self._generate, prompt, seed, ctx)
+        fut: Future = Future()
+        self._queue.put((PRIORITY.get(), next(self._order), fut, prompt, seed, ctx))
+        return fut
+
+    def _work(self):
+        while True:
+            _, _, fut, prompt, seed, ctx = self._queue.get()
+            if not fut.set_running_or_notify_cancel():       # the caller gave up while it was queued
+                continue
+            try:
+                fut.set_result(self._generate(prompt, seed, ctx))
+            except BaseException as e:                       # noqa: BLE001
+                fut.set_exception(e)
 
     def _generate(self, prompt: str, seed: int, ctx: np.ndarray | None):
         last = None
