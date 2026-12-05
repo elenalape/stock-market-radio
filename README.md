@@ -33,7 +33,7 @@ and the cost of serving it does not depend on how many people tune in.
 ```
 transmitter (your Mac, or any machine with an API key)
    └─> Cloudflare R2 bucket  ──(custom domain, cached)──>  listeners
-static site on Cloudflare Pages ─────────────────────────────┘
+static site on Cloudflare Workers ─────────────────────────────┘
 ```
 
 ## Deploying the broadcast
@@ -59,9 +59,11 @@ domain; the bucket's `r2.dev` address is rate-limited and uncached).
    SA3_DIT=medium .venv/bin/python -m server.broadcast sessions
    ```
    Renders are cached in `cache/audio`, so running it again only uploads.
-7. **Deploy the site** with Cloudflare Pages, connected to this repository: build command
-   `sh scripts/build-site.sh`, output directory `dist/site`, and an environment variable
-   `MEDIA_URL=https://media.yourdomain.com`. Every push to the production branch redeploys it.
+7. **Deploy the site** with Cloudflare Workers Builds, connected to this repository
+   (Workers & Pages → Create → Import a repository). In the project's Settings → Build:
+   build command `sh scripts/build-site.sh`, deploy command `npx wrangler deploy`, and under
+   *Build variables and secrets* add `MEDIA_URL=https://media.yourdomain.com`.
+   Every push to the production branch redeploys it. `wrangler.jsonc` tells Cloudflare to serve `dist/site`.
    (`.venv/bin/python -m server.broadcast site` builds the same folder locally.)
 8. **Go live** whenever you want the live stations on air. They are on while this runs and "off air" otherwise:
    ```bash

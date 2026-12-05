@@ -1,0 +1,7 @@
+// The public site is a static bundle served by a Cloudflare Worker (no server code).
+// Cloudflare's build settings must run `sh scripts/build-site.sh` first, with MEDIA_URL set as a build variable.
+{
+  "name": "stock-market-radio",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./dist/site" }
+}
