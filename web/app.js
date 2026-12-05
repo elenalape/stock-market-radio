@@ -201,7 +201,7 @@
     if (MEDIA) {
       const offAir = `${S.sym} radio is off air right now: the live transmitter isn't running. The storied sessions are always on.`;
       LV.at = Date.now();
-      if (API && Date.now() - LV.beat > 40000) {                       // tell the transmitter someone is listening
+      if (API && S.playing && Date.now() - LV.beat > 40000) {          // tell the transmitter someone is listening (a paused tab keeps nothing on air)
         LV.beat = Date.now();
         const b = await apiJson(`/api/live?symbol=${S.sym}`).catch(e => { LV.beat = 0; if (e.status === 429 || e.status === 400) throw e; return null; });
         if (b) { CFG.liveDelay = b.liveDelay; S.liveL = b.clipSeconds; }
@@ -213,6 +213,13 @@
       if (d) S.liveL = d.clipSeconds;
       if (!d || wallNow() * 1000 - d.now > 3 * liveL() * 1000 + 30000) {
         if (!API) throw new Error(offAir);
+        if (!S.N && st().pair) {                                       // nobody is listening yet: show the tape anyway, straight from the exchange
+          const kr = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${st().pair}&interval=1m&limit=360`).catch(() => null);
+          if (kr && kr.ok && tok === S.tok) {
+            S.k = (await kr.json()).map(k => ({ t: k[0], o: +k[1], h: +k[2], l: +k[3], c: +k[4], v: +k[5] })); S.N = S.k.length;
+            S.stats = { ret: [0], z: [1], rv: [1], valence: [0], tension: [0], energy: [0] };
+          }
+        }
         return;                                                        // the station is starting up: keep asking
       }
       CFG.liveDelay = d.liveDelay;
