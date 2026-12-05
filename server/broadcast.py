@@ -94,8 +94,11 @@ class Store:
             for i in range(0, len(keys), 1000):
                 self.s3.delete_objects(Bucket=self.bucket, Delete={"Objects": [{"Key": k} for k in keys[i:i + 1000]]})
 
-    def list(self, prefix: str) -> list[str]:
+    def list(self, prefix: str, published: bool = False) -> list[str]:
+        """Everything under a prefix, here and on R2. `published` = only what listeners can reach."""
         keys = {str(f.relative_to(MEDIA)) for f in (MEDIA / prefix).rglob("*") if f.is_file()} if (MEDIA / prefix).exists() else set()
+        if self.s3 and published:
+            keys = set()
         if self.s3:
             for page in self.s3.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=prefix):
                 keys |= {o["Key"] for o in page.get("Contents", [])}
@@ -119,7 +122,7 @@ def write_index(store: Store, app, live: list[str] | None = None):
     """index.json lists what the archive holds. Kept sessions and live stations survive between runs."""
     from .mood import MOODS, SESSIONS, STATIONS
     old = store.get_json("index.json") or {}
-    have = {p.split("/")[1] for p in store.list("replay/") if p.endswith("/session.json")}
+    have = {p.split("/")[1] for p in store.list("replay/", published=True) if p.endswith("/session.json")}
     sessions = []
     for s in SESSIONS:
         speeds = sorted(sp for sp in app.SPEEDS if f"{s['t']}_{s['date']}_{sp}x" in have)
