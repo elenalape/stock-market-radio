@@ -6,6 +6,7 @@
   "name": "stock-market-radio",
   "main": "worker/index.js",
   "compatibility_date": "2026-12-01",
+  "keep_vars": true,                 // settings added in the dashboard survive each deploy
   "assets": { "directory": "./dist/site", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
   "containers": [
     { "class_name": "Transmitter", "scheduling_policy": "durable_object", "images": { "base": { "dockerfile": "./Dockerfile" } } }
