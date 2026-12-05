@@ -27,6 +27,14 @@ from .engine import CLIP_SECONDS, POST_SECONDS, PRE_SECONDS, SAMPLE_RATE, to_wav
 ROOT = Path(__file__).resolve().parent.parent
 BASE = "https://api.stability.ai/v2beta/audio"
 CTX_SECONDS = {"continue": 8.0, "bridge": 6.0}       # the API wants at least 6 s of source audio
+EVENTS: list = []            # recent generations, for /api/health: [seconds ago is computed there]
+
+
+def note(kind: str, seconds: float, detail: str = ""):
+    EVENTS.append({"at": time.time(), "kind": kind, "s": round(seconds, 1), "detail": detail[:140]})
+    del EVENTS[:-40]
+
+
 PRIORITY = contextvars.ContextVar("sa3_priority", default=1)      # 0 = live radio, which cannot wait; 1 = everything else
 
 
@@ -71,9 +79,11 @@ class ApiEngine:
 
     def _work(self):
         while True:
-            _, _, fut, prompt, seed, ctx = self._queue.get()
+            pr, _, fut, prompt, seed, ctx = self._queue.get()
             if not fut.set_running_or_notify_cancel():       # the caller gave up while it was queued
+                note("dropped", 0, f"priority {pr}")
                 continue
+            note("start", 0, f"priority {pr}, {'continue' if ctx is not None else 'fresh'}, {self._queue.qsize()} waiting")
             try:
                 fut.set_result(self._generate(prompt, seed, ctx))
             except BaseException as e:                       # noqa: BLE001
@@ -82,10 +92,14 @@ class ApiEngine:
     def _generate(self, prompt: str, seed: int, ctx: np.ndarray | None):
         last = None
         for attempt in range(3):                     # the service fails or stalls now and then; the same request usually works again
+            t = time.time()
             try:
-                return self._once(prompt, seed, ctx)
+                out = self._once(prompt, seed, ctx)
+                note("ok", time.time() - t, self._steps)
+                return out
             except (RuntimeError, httpx.HTTPError) as e:
                 last = e
+                note("failed", time.time() - t, f"{type(e).__name__}: {e} | {self._steps}")
                 if isinstance(e, RuntimeError) and " 4" in str(e)[:24]:       # a 4xx is our mistake: retrying won't help
                     break
                 print(f"[api] attempt {attempt + 1} failed: {str(e)[:120]}", flush=True)
@@ -97,6 +111,7 @@ class ApiEngine:
         total = round(k + CLIP_SECONDS + POST_SECONDS, 2)
         fields = {"prompt": prompt, "model": "stable-audio-3", "duration": str(total), "seed": str(seed % 4_000_000_000),
                   "output_format": "wav"}
+        self._steps = ""
         if ctx is None:
             r = self._http.post(f"{BASE}/stable-audio/text-to-audio", files={n: (None, v) for n, v in fields.items()})
         else:
@@ -105,10 +120,14 @@ class ApiEngine:
         if r.status_code not in (200, 202):
             raise RuntimeError(f"Stability API {r.status_code}: {r.text[:300]}")
         gen_id = r.json()["id"]
+        self._steps = f"post {time.time() - t0:.1f}s"
+        polls = 0
 
         deadline = time.time() + 75
         while True:
             res = self._http.get(f"{BASE}/results/{gen_id}", headers={"accept": "audio/*"})
+            polls += 1
+            self._steps = f"post {self._steps.split()[1]}, {polls} polls, {time.time() - t0:.1f}s so far, last status {res.status_code}"
             if res.status_code == 200:
                 break
             if res.status_code != 202 or time.time() > deadline:

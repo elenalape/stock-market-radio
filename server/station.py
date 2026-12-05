@@ -239,7 +239,10 @@ async def live(symbol: str):
 
 @app.get("/api/health")
 async def health():
-    return {"ok": True, "build": os.environ.get("BUILD_ID", ""), "liveDelay": LIVE_DELAY, "engine": ENGINE, "live": sorted(_live), "sessions": len(_sessions), "clipsToday": budget.used}
+    from .api_engine import EVENTS
+    now = time.time()
+    recent = [f"-{now - e['at']:.0f}s {e['kind']} {e['s']}s {e['detail']}" for e in EVENTS]
+    return {"recent": recent, "ok": True, "build": os.environ.get("BUILD_ID", ""), "liveDelay": LIVE_DELAY, "engine": ENGINE, "live": sorted(_live), "sessions": len(_sessions), "clipsToday": budget.used}
 
 
 # ------------------------------------------------------------------ local stand-in for the deployed site
