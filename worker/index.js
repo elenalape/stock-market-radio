@@ -75,6 +75,9 @@ export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
     if (pathname === "/api/config") return Response.json({ api: true }, { headers: { "cache-control": "no-store" } });
+    if (pathname === "/api/diag/names") {            // which settings the Worker itself can see (names only)
+      return Response.json({ names: Object.keys(env).sort() }, { headers: { "cache-control": "no-store" } });
+    }
     if (pathname.startsWith("/api/")) {
       if (request.method !== "GET") return new Response(null, { status: 405 });
       try {
