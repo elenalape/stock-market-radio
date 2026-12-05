@@ -1,0 +1,10 @@
+.venv/
+vendor/
+cache/
+__pycache__/
+*.pyc
+.DS_Store
+.env
+dist/
+# saved market data: the stock source does not allow redistribution
+data/

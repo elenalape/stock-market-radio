@@ -1,0 +1,23 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "radio",
+      "runtimeExecutable": ".venv/bin/python",
+      "runtimeArgs": ["-m", "uvicorn", "server.app:app", "--port", "4173"],
+      "port": 4173
+    },
+    {
+      "name": "radio-medium",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["SA3_DIT=medium", ".venv/bin/python", "-m", "uvicorn", "server.app:app", "--port", "4173"],
+      "port": 4173
+    },
+    {
+      "name": "radio-api",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["SA3_ENGINE=api", ".venv/bin/python", "-m", "uvicorn", "server.app:app", "--port", "4173"],
+      "port": 4173
+    }
+  ]
+}

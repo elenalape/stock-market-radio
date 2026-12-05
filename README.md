@@ -1,0 +1,104 @@
+# Stock Market Radio
+
+Pick a market and a day, and hear it. The music follows the tape minute by minute: rallies sound
+triumphant, sell-offs sound tense, quiet stretches drift. Audio is written by Stable Audio 3.
+
+- **Replay** a storied session (Black Thursday, the FTX collapse, Nvidia's November).
+- **Live** radio for BTC, ETH and SOL, which never close.
+
+## How it is put together
+
+```
+candles ──> mood engine ──> prompts ──> Stable Audio 3 ──> 24 s clips, each continuing the last
+            (server/mood.py)             (server/engine.py, local MLX · server/api_engine.py, Stability API)
+```
+
+There are two ways to run it.
+
+**1. Studio (development).** One local server renders clips on demand and plays them to you.
+
+```bash
+uv sync
+git clone https://github.com/Stability-AI/stable-audio-3 vendor/stable-audio-3   # local model, Apple Silicon only
+.venv/bin/python -m uvicorn server.app:app --port 4173
+```
+
+`SA3_DIT=medium` picks the larger local model. `SA3_ENGINE=api` uses the Stability API instead
+(needs `STABILITY_API_KEY`; this is also the default on machines that cannot run the local model).
+
+**2. Broadcast (public).** A transmitter renders the music once and writes plain files. The website
+is static and every listener fetches the same files from a CDN, so everyone hears the same audio
+and the cost of serving it does not depend on how many people tune in.
+
+```
+transmitter (your Mac, or any machine with an API key)
+   └─> Cloudflare R2 bucket  ──(custom domain, cached)──>  listeners
+static site on Cloudflare Pages ─────────────────────────────┘
+```
+
+## Deploying the broadcast
+
+You need a Cloudflare account and a domain that is on Cloudflare (the cache only works on a custom
+domain; the bucket's `r2.dev` address is rate-limited and uncached).
+
+1. **Bucket.** Cloudflare dashboard → R2 → create a bucket (for example `market-radio`).
+   In the bucket's Settings → Public access → Custom domains, connect a subdomain such as `media.yourdomain.com`.
+2. **Access key.** R2 → Manage API tokens → create a token with *Object Read & Write* on that bucket.
+3. **Fill in `.env`** (see `.env.example`): the account id, the key pair, the bucket name, and
+   `MEDIA_URL=https://media.yourdomain.com`.
+4. **Let browsers read the bucket** (once):
+   ```bash
+   .venv/bin/python -m server.broadcast cors
+   ```
+5. **Cache everything on the media domain.** Dashboard → your domain → Caching → Cache Rules → new rule:
+   *hostname equals `media.yourdomain.com`* → *Eligible for cache*, edge TTL *use cache-control header*.
+   Without this rule Cloudflare caches the `.mp3` files but not the `.json` ones, and every listener's
+   poll of the live manifest would be a billed read of the bucket.
+6. **Render the storied sessions** (about half an hour on an M-series Mac with the local model, no API credits):
+   ```bash
+   SA3_DIT=medium .venv/bin/python -m server.broadcast sessions
+   ```
+   Renders are cached in `cache/audio`, so running it again only uploads.
+7. **Deploy the site** with Cloudflare Pages, connected to this repository: build command
+   `sh scripts/build-site.sh`, output directory `dist/site`, and an environment variable
+   `MEDIA_URL=https://media.yourdomain.com`. Every push to the production branch redeploys it.
+   (`.venv/bin/python -m server.broadcast site` builds the same folder locally.)
+8. **Go live** whenever you want the live stations on air. They are on while this runs and "off air" otherwise:
+   ```bash
+   SA3_DIT=medium .venv/bin/python -m server.broadcast live BTC ETH SOL
+   ```
+
+To hear the broadcast files before uploading anything, run the studio server and open
+`http://localhost:4173/?media=/media`.
+
+### What it costs
+
+R2 does not charge for bandwidth. Storage is free up to 10 GB (the seven sessions are about 400 MB),
+and the transmitter makes about 7,000 writes a day per live station against a free allowance of a
+million a month. With the cache rule in place, listeners are served from Cloudflare's cache and do
+not count as bucket reads. Check Cloudflare's current pricing before relying on these numbers.
+
+## Data
+
+- Crypto candles: Binance public market data (no key).
+- Stock candles: Yahoo Finance's chart endpoint, which is unofficial and only keeps minute bars for
+  about 30 days. A session fetched while it is still available can be kept by copying it from
+  `cache/candles` to `data/candles`. That folder is not in the repository, because the source does not
+  allow redistribution, so the Nvidia sessions cannot be re-rendered from a fresh clone.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `server/app.py` | Studio server: session plans, on-demand clips, live endpoints |
+| `server/broadcast.py` | Transmitter: renders sessions and live radio to files, uploads to R2, builds the site |
+| `server/mood.py` | Candles → valence / tension / energy → mood → prompt; stations and storied sessions |
+| `server/engine.py`, `server/api_engine.py` | Stable Audio 3, locally (MLX) or through the Stability API |
+| `server/market.py` | Minute candles |
+| `web/` | The player |
+| `scripts/build-site.sh` | Builds the static site for Cloudflare Pages |
+
+## Licence
+
+The code is MIT licensed. Stable Audio 3 and its weights are Stability AI's and come under their own
+licence, which applies to anyone running the model and to how the generated audio may be used.
