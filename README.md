@@ -61,10 +61,12 @@ domain; the bucket's `r2.dev` address is rate-limited and uncached).
    Renders are cached in `cache/audio`, so running it again only uploads.
 7. **Deploy the site and the hosted transmitter** with Cloudflare Workers Builds, connected to this
    repository (Workers & Pages → Create → Import a repository). In the project's Settings → Build:
-   build command `sh scripts/build-site.sh`, deploy command `npx wrangler deploy`, and under
+   build command `sh scripts/build-site.sh`, deploy command
+   `npx wrangler deploy --secrets-file .secrets.json`, and under
    *Build variables and secrets* add `MEDIA_URL` (the bucket's public address).
-   Under Settings → Variables and Secrets add, as secrets: `STABILITY_API_KEY`, `R2_ACCOUNT_ID`,
-   `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`. Every push to the production branch redeploys.
+   In the same *Build variables and secrets* list add, as secrets: `STABILITY_API_KEY`, `R2_ACCOUNT_ID`,
+   `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`. The build hands them to the deploy, which
+   attaches them to the Worker. Every push to the production branch redeploys.
    This needs the Workers Paid plan, because the transmitter runs in a Cloudflare Container.
 
 ### The hosted transmitter

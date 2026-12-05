@@ -15,3 +15,14 @@ cp web/index.html dist/site/index.html
 cp web/app.js dist/site/web/app.js
 printf 'window.RADIO_MEDIA = "%s";\n' "$MEDIA_URL" > dist/site/web/config.js
 echo "[site] dist/site is ready. It reads the broadcast from $MEDIA_URL"
+
+# Cloudflare's dashboard only offers build-time secrets for this kind of Worker, so hand the transmitter's
+# settings from the build environment to the deploy step: `npx wrangler deploy --secrets-file .secrets.json`.
+# The file exists only inside the build and is never committed.
+node -e '
+const names = ["STABILITY_API_KEY", "R2_ACCOUNT_ID", "R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY", "R2_BUCKET", "MAX_CLIPS_PER_DAY", "LIVE_DELAY"];
+const out = {};
+for (const n of names) if (process.env[n]) out[n] = process.env[n];
+require("fs").writeFileSync(".secrets.json", JSON.stringify(out));
+console.log("[site] transmitter settings passed to the deploy: " + (Object.keys(out).join(", ") || "none"));
+'

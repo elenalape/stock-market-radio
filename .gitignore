@@ -10,3 +10,4 @@ dist/
 data/
 node_modules/
 .wrangler/
+.secrets.json
