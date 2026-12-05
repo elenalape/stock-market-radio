@@ -1,0 +1,7 @@
+# What the hosted transmitter needs: pyproject.toml minus the local model (mlx), which only runs on Apple Silicon.
+numpy>=1.24
+soundfile>=0.12
+fastapi>=0.115
+uvicorn>=0.30
+httpx>=0.27
+boto3>=1.34

@@ -39,14 +39,14 @@ def api_key() -> str | None:
 class ApiEngine:
     dit_name = "api"
     label = "Stable Audio 3 · Stability API"
-    live_delay = 20.0            # seconds allowed for a live clip to come back before it is due on air
+    live_delay = 40.0            # seconds allowed for a live clip to come back before it is due on air (the API is usually 5-15 s, sometimes far more)
 
     def __init__(self):
         self.key = api_key()
         if not self.key:
             raise RuntimeError("STABILITY_API_KEY is not set")
         self._pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="sa3-api")
-        self._http = httpx.Client(timeout=60, headers={"authorization": f"Bearer {self.key}", "accept": "application/json"})
+        self._http = httpx.Client(timeout=30, headers={"authorization": f"Bearer {self.key}", "accept": "application/json"})
         self.last_ms = 0.0
 
     def warm(self):
@@ -59,6 +59,18 @@ class ApiEngine:
         return self._pool.submit(self._generate, prompt, seed, ctx)
 
     def _generate(self, prompt: str, seed: int, ctx: np.ndarray | None):
+        last = None
+        for attempt in range(3):                     # the service fails or stalls now and then; the same request usually works again
+            try:
+                return self._once(prompt, seed, ctx)
+            except (RuntimeError, httpx.HTTPError) as e:
+                last = e
+                if isinstance(e, RuntimeError) and " 4" in str(e)[:24]:       # a 4xx is our mistake: retrying won't help
+                    break
+                print(f"[api] attempt {attempt + 1} failed: {str(e)[:120]}", flush=True)
+        raise RuntimeError(str(last))
+
+    def _once(self, prompt: str, seed: int, ctx: np.ndarray | None):
         t0 = time.time()
         k = 0.0 if ctx is None else ctx.shape[1] / SAMPLE_RATE
         total = round(k + CLIP_SECONDS + POST_SECONDS, 2)
@@ -73,7 +85,7 @@ class ApiEngine:
             raise RuntimeError(f"Stability API {r.status_code}: {r.text[:300]}")
         gen_id = r.json()["id"]
 
-        deadline = time.time() + 180
+        deadline = time.time() + 75
         while True:
             res = self._http.get(f"{BASE}/results/{gen_id}", headers={"accept": "audio/*"})
             if res.status_code == 200:

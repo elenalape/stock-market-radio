@@ -41,7 +41,7 @@ LIVE = "public, max-age=2"                            # the live manifest
 LIVE_DELAY = 15.0                                     # seconds from an interval closing to its music going on air
 LIVE_KEEP = 8                                         # clips listed in the live manifest
 LIVE_STORE = 24                                       # live clips kept in storage before the oldest is deleted
-TYPES = {".mp3": "audio/mpeg", ".json": "application/json"}
+TYPES = {".mp3": "audio/mpeg", ".json": "application/json", ".npy": "application/octet-stream"}
 
 
 def load_env():
@@ -74,18 +74,32 @@ class Store:
                                    aws_secret_access_key=os.environ["R2_SECRET_ACCESS_KEY"], region_name="auto")
         print(f"[store] dist/media{' + R2 bucket ' + self.bucket if self.s3 else ' only (R2 is not configured)'}", flush=True)
 
+    local = True          # keep a copy in dist/media (a hosted transmitter with R2 turns this off: its disk is small)
+
     def put(self, key: str, body: bytes, cache: str):
         f = MEDIA / key
-        f.parent.mkdir(parents=True, exist_ok=True)
-        tmp = f.with_name(f.name + ".tmp")
-        tmp.write_bytes(body)
-        tmp.replace(f)
+        if self.local or not self.s3:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            tmp = f.with_name(f.name + ".tmp")
+            tmp.write_bytes(body)
+            tmp.replace(f)
         if self.s3:
             self.s3.put_object(Bucket=self.bucket, Key=key, Body=body, ContentType=TYPES[f.suffix], CacheControl=cache)
 
-    def get_json(self, key: str):
+    def get(self, key: str) -> bytes | None:
         f = MEDIA / key
-        return json.loads(f.read_text()) if f.exists() else None
+        if f.exists():
+            return f.read_bytes()
+        if self.s3:
+            try:
+                return self.s3.get_object(Bucket=self.bucket, Key=key)["Body"].read()
+            except self.s3.exceptions.NoSuchKey:
+                return None
+        return None
+
+    def get_json(self, key: str):
+        body = self.get(key)
+        return json.loads(body) if body else None
 
     def delete(self, keys: list[str]):
         for k in keys:
@@ -154,51 +168,56 @@ async def render_session(store: Store, app, symbol: str, date: str, speed: int):
 
 
 # ------------------------------------------------------------------ live
-async def run_live(store: Store, app, symbols: list[str]):
+def live_state() -> dict:
+    return {"prev": "", "recent": deque(maxlen=LIVE_KEEP), "stored": deque()}
+
+
+async def live_step(store: Store, app, s: str, k: int, state: dict, delay: float = LIVE_DELAY, patience: float | None = None) -> bool:
+    """Writes the music for wall-clock interval k of station s and publishes it. True if a new clip was generated."""
     from fastapi import HTTPException
     from . import market
     from .mood import Series
     L = app.CLIP_SECONDS
+    try:
+        resp = await asyncio.wait_for(app.live_clip(s, k, state["prev"]), patience)
+    except (HTTPException, asyncio.TimeoutError) as e:
+        print(f"[live] {s} interval {k}: {getattr(e, 'detail', 'took too long to write; skipped')}", flush=True)
+        state["prev"] = ""
+        return False
+    meta = json.loads(resp.headers["x-clip"])
+    fresh = not meta.pop("cached", False)
+    state["prev"] = meta["id"]
+    key = f"live/{s}/{meta['id']}.mp3"
+    await asyncio.to_thread(store.put, key, to_mp3(resp.body), IMMUTABLE)
+    state["recent"].append({**meta, "k": k, "file": f"{meta['id']}.mp3"})
+    state["stored"].append(key)
+    while len(state["stored"]) > LIVE_STORE:
+        await asyncio.to_thread(store.delete, [state["stored"].popleft()])
+    candles = await market.crypto_live(app.station(s)["pair"], app.LIVE_MINUTES)
+    now = {"symbol": s, "now": int(time.time() * 1000), "clipSeconds": L, "liveDelay": delay, "clips": list(state["recent"]),
+           "candles": candles, "stats": app.stats_of(Series(candles, app.WINDOW))}
+    await asyncio.to_thread(store.put, f"live/{s}/now.json", json.dumps(now).encode(), LIVE)
+    late = time.time() - (k + 1) * L
+    print(f"[live] {s} {k} {meta['mode']:<8} {meta['mood']:<9} published {late:.1f}s after the interval closed", flush=True)
+    return fresh
+
+
+async def run_live(store: Store, app, symbols: list[str]):
+    L = app.CLIP_SECONDS
     for s in symbols:
-        st = app.station(s)
-        if st["kind"] != "crypto":
+        if app.station(s)["kind"] != "crypto":
             sys.exit(f"{s}: live radio is only for the 24/7 crypto stations")
-        store.delete([k for k in store.list(f"live/{s}/")])            # last broadcast's leftovers
+        store.delete(store.list(f"live/{s}/"))                           # last broadcast's leftovers
     write_index(store, app, live=symbols)
-    prev = {s: "" for s in symbols}
-    recent = {s: deque(maxlen=LIVE_KEEP) for s in symbols}
-    stored = {s: deque() for s in symbols}
+    states = {s: live_state() for s in symbols}
     print(f"[live] on air: {', '.join(symbols)} (ctrl-c to stop)", flush=True)
-
-    async def one(s: str, k: int):
-        try:
-            resp = await app.live_clip(s, k, prev[s])
-        except HTTPException as e:
-            print(f"[live] {s} interval {k}: {e.detail}", flush=True)
-            prev[s] = ""
-            return
-        meta = clip_meta(resp)
-        prev[s] = meta["id"]
-        key = f"live/{s}/{meta['id']}.mp3"
-        store.put(key, to_mp3(resp.body), IMMUTABLE)
-        recent[s].append({**meta, "k": k, "file": f"{meta['id']}.mp3"})
-        stored[s].append(key)
-        while len(stored[s]) > LIVE_STORE:
-            store.delete([stored[s].popleft()])
-        candles = await market.crypto_live(app.station(s)["pair"], app.LIVE_MINUTES)
-        now = {"symbol": s, "now": int(time.time() * 1000), "clipSeconds": L, "liveDelay": LIVE_DELAY, "clips": list(recent[s]),
-               "candles": candles, "stats": app.stats_of(Series(candles, app.WINDOW))}
-        store.put(f"live/{s}/now.json", json.dumps(now).encode(), LIVE)
-        late = time.time() - (k + 1) * L
-        print(f"[live] {s} {k} {meta['mode']:<8} {meta['mood']:<9} published {late:.1f}s after the interval closed", flush=True)
-
     k = int(time.time() // L) - 1
     try:
         while True:
             wait = (k + 1) * L + 0.6 - time.time()
             if wait > 0:
                 await asyncio.sleep(wait)
-            await asyncio.gather(*(one(s, k) for s in symbols))
+            await asyncio.gather(*(live_step(store, app, s, k, states[s]) for s in symbols))
             k += 1
             if time.time() > (k + 2) * L:                               # fell behind (sleep, network): rejoin the present
                 k = int(time.time() // L) - 1

@@ -1,7 +1,16 @@
-// The public site is a static bundle served by a Cloudflare Worker (no server code).
-// Cloudflare's build settings must run `sh scripts/build-site.sh` first, with MEDIA_URL set as a build variable.
+// The public site: static files from dist/site (built by scripts/build-site.sh, with MEDIA_URL as a build variable),
+// plus the transmitter container behind /api/ (worker/index.js -> server/station.py).
+// The transmitter needs these as Worker secrets: STABILITY_API_KEY, R2_ACCOUNT_ID, R2_ACCESS_KEY_ID,
+// R2_SECRET_ACCESS_KEY, R2_BUCKET.
 {
   "name": "stock-market-radio",
+  "main": "worker/index.js",
   "compatibility_date": "2026-12-01",
-  "assets": { "directory": "./dist/site" }
+  "assets": { "directory": "./dist/site", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  "containers": [
+    { "class_name": "Transmitter", "scheduling_policy": "durable_object", "images": { "base": { "dockerfile": "./Dockerfile" } } }
+  ],
+  "durable_objects": { "bindings": [{ "name": "TRANSMITTER", "class_name": "Transmitter" }] },
+  "exports": { "Transmitter": { "type": "durable-object", "storage": "sqlite" } },
+  "observability": { "enabled": true }
 }
