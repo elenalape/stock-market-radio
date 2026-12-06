@@ -24,6 +24,7 @@
   const qMedia = new URLSearchParams(location.search).get('media') || '';
   const MEDIA = ((/^\/[^\/]/.test(qMedia) ? qMedia : '') || window.RADIO_MEDIA || '').replace(/\/$/, '');
   const LV = { clips: new Map(), at: 0, beat: 0 };  // live manifest, broadcast mode
+  const FEATURED = ['BTC|2022-11-08', 'NVDA|2026-11-20', 'ETH|2022-09-15'];     // storied sessions shown as chips, in this order
   const LIBPATH = 'lib/v1', LIB_WINDOW = 5;
   const ASOF = Number(new URLSearchParams(location.search).get('asof')) || 0;      // testing: run live stock radio as if it were this moment (ms)
   const SF = { sym: '', d: null, at: 0, p: null };       // stock market data, from our own /api/market   // the clip library live radio plays from (server/broadcast.py `library`)
@@ -663,8 +664,9 @@
       b.onclick = () => tune({ sym: t }); el.dial.appendChild(b);
     });
     const c = document.createElement('button'); c.className = 'st'; c.id = 'customSt'; c.hidden = true; el.dial.appendChild(c);
-    for (const ses of CFG.sessions) {
-      if (MEDIA && !ses.speeds) continue;
+    for (const id of FEATURED) {                       // the other storied sessions still exist; they are just not on the front page
+      const ses = CFG.sessions.find(x => x.t + '|' + x.date === id);
+      if (!ses || (MEDIA && !ses.speeds)) continue;
       const b = document.createElement('button'); b.className = 'chip'; b.dataset.id = ses.t + ses.date;
       const d = new Date(ses.date + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
       b.innerHTML = `<b>${ses.t}</b>${d} · ${ses.label}`;
@@ -692,7 +694,7 @@
     else cs.hidden = true;
     el.needle.style.left = s.pos + '%';
     document.querySelectorAll('.chip').forEach(b => b.classList.toggle('on', !live && b.dataset.id === S.sym + S.date));
-    el.date.value = live ? utcDay() : S.date; el.date.max = utcDay();
+    if (el.date) { el.date.value = live ? utcDay() : S.date; el.date.max = utcDay(); }
     $('#sym').textContent = S.sym; $('#symName').textContent = s.name;
     $('#stationLine').textContent = `${S.sym} ${s.freq} · ${s.flavor}`;
     $('#tz').textContent = crypto ? 'UTC' : 'ET';
@@ -708,7 +710,7 @@
     $('#scrubB').textContent = live ? 'now' : S.N ? (crypto && S.N === 1440 ? '24:00' : hhmm(S.N)) : '--:--';
     $('#speedNote').textContent = live ? `real time · ~${Math.round(lagSeconds())} s behind` : S.speed === 1 ? 'real time' : `1 candle = ${60 / S.speed} s · ${Math.round((S.N || (crypto ? 1440 : 390)) / S.speed)} min in all`;
     $('#livePillTxt').textContent = `music runs ~${Math.round(lagSeconds())} s behind the tape`;
-    $('#modelBadge').textContent = CFG.label + (MEDIA ? ' · one broadcast for every listener' : '');
+    // $('#modelBadge').textContent = CFG.label + (MEDIA ? ' · one broadcast for every listener' : '');
     renderPlay();
   }
 
@@ -791,7 +793,7 @@
   function setModeUI(mode) {
     S.mode = mode; const live = mode === 'live';
     segOn('#modeSeg', mode);
-    $('#livePill').hidden = !live; $('#dateField').classList.toggle('is-live', live);
+    $('#livePill').hidden = !live; $('#dateField')?.classList.toggle('is-live', live);
     $('#spoil').disabled = live; if (live) { S.spoilers = false; $('#spoil').checked = false; }
     [...$('#speedSeg').children].forEach(b => b.disabled = live);
   }
@@ -825,15 +827,16 @@
   day.addEventListener('pointerdown', e => { day.setPointerCapture(e.pointerId); daySeek(e); day.onpointermove = daySeek; });
   day.addEventListener('pointerup', () => day.onpointermove = null);
 
-  el.date.onchange = () => { if (el.date.value) tune({ date: el.date.value }); };
+  // el.date.onchange = () => { if (el.date.value) tune({ date: el.date.value }); };
   const step = dir => { let d = addDays(S.date, dir); if (st().kind !== 'crypto') while (isWeekend(d)) d = addDays(d, dir); if (d > utcDay()) return; tune({ date: d }); };
-  $('#prevDay').onclick = () => step(-1); $('#nextDay').onclick = () => step(1); $('#closedBtn').onclick = () => step(-1);
+  // $('#prevDay').onclick = () => step(-1); $('#nextDay').onclick = () => step(1);
+  $('#closedBtn').onclick = () => step(-1);
 
-  $('#search').addEventListener('keydown', e => {
-    if (e.key !== 'Enter') return;
-    const t = e.target.value.trim().toUpperCase().replace(/[^A-Z.\-]/g, ''); if (!t) return;
-    tune({ sym: t }); e.target.value = ''; e.target.blur();
-  });
+  // $('#search').addEventListener('keydown', e => {
+  //   if (e.key !== 'Enter') return;
+  //   const t = e.target.value.trim().toUpperCase().replace(/[^A-Z.\-]/g, ''); if (!t) return;
+  //   tune({ sym: t }); e.target.value = ''; e.target.blur();
+  // });
 
   // ------------------------------------------------------------------ loop
   function frame(now) {
@@ -858,14 +861,12 @@
     CFG = await (await fetch(MEDIA ? MEDIA + '/index.json' : '/api/stations', { cache: 'no-cache' })).json();
     if (MEDIA) {
       API = await fetch('/api/config').then(r => r.ok && /json/.test(r.headers.get('content-type') || '') ? r.json() : null).then(d => !!(d && d.api)).catch(() => false);
-      $('#search').closest('.field').hidden = !API;                  // without a transmitter the archive holds fixed sessions only
-      const first = CFG.sessions.find(x => x.speeds);
-      if (first) { S.sym = first.t; S.date = first.date; S.speed = first.speeds.includes(30) ? 30 : first.speeds[0]; segOn('#speedSeg', S.speed); }
-      else if (CFG.live.length) { S.sym = CFG.live[0]; setModeUI('live'); }
+      // $('#search').closest('.field').hidden = !API;               // without a transmitter the archive holds fixed sessions only
       // same clock for every listener: Cloudflare tells the time at /cdn-cgi/trace
       fetch('/cdn-cgi/trace').then(r => r.ok ? r.text() : '').then(t => { const m = /^ts=([\d.]+)/m.exec(t); if (m && !ASOF) S.offset = m[1] * 1000 - Date.now(); }).catch(() => {});
       if (ASOF) S.offset = ASOF - Date.now();
     }
+    S.sym = 'BTC'; setModeUI('live');        // the page opens on live Bitcoin
     buildDial(); renderStatic();
     window.radio = { S, P };                 // handy in the console when tuning the mix
     requestAnimationFrame(loop);
