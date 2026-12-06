@@ -183,14 +183,14 @@
         k++; this.trim(k);
       }
     },
-    air(k, c, L, D) {                                   // put interval k's music on air at its wall-clock slot
+    air(k, c, L, D, slots = 1, mid = false) {           // put interval k's music on air at its wall-clock slot
       let startAC = this.ac.currentTime + ((k + 1) * L + D + S.extra - wallNow());
       if (this.last && this.lastK === k - 1 && Math.abs(this.last.endAC - startAC) < .75) startAC = this.last.endAC;   // butt consecutive clips exactly: the two clocks disagree by a few ms
-      else if (this.last && startAC < this.ac.currentTime + .15 && S.extra < 150) {     // the clip came late: don't cut into it, let the broadcast run that much further behind
+      else if (!mid && this.last && startAC < this.ac.currentTime + .15 && S.extra < 150) {     // the clip came late: don't cut into it, let the broadcast run that much further behind
         const add = this.ac.currentTime + .4 - startAC; S.extra += add; startAC += add; renderStatic();
       }
-      this.schedule(c, startAC); this.lastK = k;
-      const a = k * L * 1000, b = (k + 1) * L * 1000, lt = S.liveTracks[S.liveTracks.length - 1];
+      this.schedule(c, startAC); this.lastK = k + slots - 1;
+      const a = k * L * 1000, b = (k + slots) * L * 1000, lt = S.liveTracks[S.liveTracks.length - 1];
       if (lt && lt.mood === c.meta.mood && Math.abs(lt.e - a) < 50) lt.e = b; else S.liveTracks.push({ s: a, e: b, mood: c.meta.mood });
     },
 
@@ -207,15 +207,34 @@
         if (wallNow() > (k + 3) * L + D + S.extra) { k = onAir(); continue; }
         let c;
         try {
-          const mood = await libMood(k), n = X.moods[mood].count, j = ((k % n) + n) % n;
-          const seg = await libSeg(sym, mood, j);
-          const join = this.lastK === k - 1 && this.last && this.last.meta.mood === mood && j !== 0;
-          c = { ...seg, meta: { ...seg.meta, join, mode: join ? 'continue' : 'bridge' } };
-          libSeg(sym, mood, (j + 1) % n).catch(() => {});              // have the likely next one ready
+          const it = await libProgram(k), n = X.moods[it.mood].count, num = x => String(x).padStart(3, '0');
+          let j = it.j, bridge = null;
+          if (it.bridge) {
+            const id = `${sym}/bridge/${it.from}-${it.mood}/${num(j)}`;
+            if (this.lastId === id && this.lastK === it.k + 1) { k = it.k + 2; continue; }      // already on air
+            bridge = await libSeg(sym, id, it.mood, X.bridges).catch(() => null);          // a missing bridge: cut to the new mood instead
+            if (!bridge) j = ((k % n) + n) % n;
+          }
+          if (bridge) {                                             // two intervals of music composed to lead from one mood into the other
+            const seg = bridge, id = seg.meta.id, k0 = it.k;
+            const join = k === k0 && this.lastK === k0 - 1 && !!this.last && this.tail === `${it.from}@${j || n}`;
+            c = { ...seg, meta: { ...seg.meta, join, mode: 'bridge' } };
+            libSeg(sym, `${sym}/${it.mood}/${num((j + 2) % n)}`, it.mood).catch(() => {});
+            if (gen !== this.gen) return;
+            this.lastMeta = c.meta;
+            this.air(k0, c, L, D, 2, k !== k0);
+            this.tail = `${it.mood}@${j + 2}`; this.lastId = id; k = k0 + 2;
+            continue;
+          }
+          const seg = await libSeg(sym, `${sym}/${it.mood}/${num(j)}`, it.mood);
+          const join = this.lastK === k - 1 && !!this.last && j !== 0 && this.tail === `${it.mood}@${j}`;
+          c = { ...seg, meta: { ...seg.meta, join, mode: join ? 'continue' : 'cut' } };
+          libSeg(sym, `${sym}/${it.mood}/${num((j + 1) % n)}`, it.mood).catch(() => {});      // have the likely next one ready
+          if (gen !== this.gen) return;
+          this.lastMeta = c.meta;
+          this.air(k, c, L, D);
+          this.tail = `${it.mood}@${j + 1}`; this.lastId = seg.meta.id;
         } catch (e) { if (gen !== this.gen) return; await sleep(800); continue; }
-        if (gen !== this.gen) return;
-        this.lastMeta = c.meta;
-        this.air(k, c, L, D);
         k++;
       }
     },
@@ -263,7 +282,10 @@
     return bars.length ? windowOf(bars, ref) : null;
   }
   // The mood for interval k depends only on trades before the interval ended, so every listener gets the same answer.
-  async function libMood(k) {
+  // What is on air for interval k: a segment of a mood's piece, or (where the library has them) a bridge into a new mood.
+  // Bridges exist at every other segment boundary. A change that falls between them cuts over at once if the
+  // new mood is a breakout or a sell-off, and otherwise waits one interval for the bridge.
+  async function libProgram(k) {
     if (LB.moods.has(k)) return LB.moods.get(k);
     const L = LB.idx.seconds, T = (k + 1) * L * 1000, sym = S.sym;
     let sec, mins = S.k, quiet = null;
@@ -278,26 +300,40 @@
       sec = d.seconds.map(fromBinance); mins = d.minutes.map(fromBinance); quiet = 'drift';      // a ticker can go minutes without a trade
     }
     const ref = refOf(mins.filter(c => c.t + 60000 <= T).slice(-300));
+    const loud = m => m === 'breakout' || m === 'selloff';
     let mood = quiet, raw = null, w = null;
-    for (let i = k - 8; i <= k; i++) {                  // quiet moods have to read twice in a row; breakouts and sell-offs cut in at once
-      const x = readingAt(sec, (i + 1) * L * 1000, ref); if (!x) continue;
-      if (mood === null || x.mood === 'breakout' || x.mood === 'selloff' || x.mood === raw) mood = x.mood;
-      raw = x.mood; w = x;
+    const ms = [];
+    for (let i = k - 14; i <= k; i++) {                 // quiet moods have to read twice in a row; breakouts and sell-offs cut in at once
+      const x = readingAt(sec, (i + 1) * L * 1000, ref);
+      if (x) { if (mood === null || loud(x.mood) || x.mood === raw) mood = x.mood; raw = x.mood; w = x; }
+      if (i >= k - 10) ms.push(LB.script ? LB.script(i) : mood);      // LB.script: a made-up mood sequence, for testing transitions from the console
     }
     if (!mood) throw new Error('no trades');
-    LB.moods.set(k, mood); LB.reading = w;
+    const n = LB.idx.moods[mood].count, bridges = !!LB.idx.bridges;
+    let cur = ms.find(Boolean), br = null, item = null;
+    ms.forEach((want, x) => {                           // replay the last two minutes of programming, so a listener tuning in lands mid-bridge correctly
+      const i = k - (ms.length - 1) + x, j = ((i % n) + n) % n;
+      want = want || cur;
+      if (br && br.k === i - 1) { item = br; cur = br.mood; br = null; return; }
+      if (x && want !== cur) {
+        if (bridges && j % 2 === 0) { br = item = { bridge: true, from: cur, mood: want, j, k: i }; return; }
+        if (!bridges || loud(want)) cur = want;
+      }
+      item = { mood: cur, j, k: i };
+    });
+    LB.moods.set(k, item); LB.reading = w;
     for (const j of LB.moods.keys()) if (j < k - 50) LB.moods.delete(j);
-    return mood;
+    return item;
   }
-  function libSeg(sym, mood, j) {
-    const key = `${sym}/${mood}/${String(j).padStart(3, '0')}`, X = LB.idx;
+  function libSeg(sym, key, mood, shape) {
+    const X = LB.idx, main = shape ? shape.seconds : X.seconds;
     if (!LB.segs.has(key)) {
       const p = (async () => {
         const r = await fetch(`${MEDIA}/${LIBPATH}/${key}.mp3`);
         if (!r.ok) throw new Error('segment ' + r.status);
         const buffer = await P.ac.decodeAudioData(await r.arrayBuffer());
-        const extra = buffer.length - Math.round((X.pre + X.seconds + X.post) * buffer.sampleRate);
-        return { buffer, skip: extra > 600 ? 1105 / buffer.sampleRate : 0, meta: { id: key, idx: j, mood, pre: X.pre, main: X.seconds, post: X.post, cached: true, ...X.moods[mood] } };
+        const extra = buffer.length - Math.round((X.pre + main + X.post) * buffer.sampleRate);
+        return { buffer, skip: extra > 600 ? 1105 / buffer.sampleRate : 0, meta: { id: key, mood, pre: X.pre, main, post: X.post, cached: true, ...X.moods[mood] } };
       })();
       p.catch(() => LB.segs.delete(key));
       LB.segs.set(key, p);
@@ -867,7 +903,7 @@
       if (ASOF) S.offset = ASOF - Date.now();
     }
     buildDial(); renderStatic();
-    window.radio = { S, P };                 // handy in the console when tuning the mix
+    window.radio = { S, P, LB };                 // handy in the console when tuning the mix
     requestAnimationFrame(loop);
     addEventListener('resize', () => S.snap = true);
     load();

@@ -63,9 +63,12 @@ class Engine:
         return tail[:, -CTX[mode]:]
 
     # -- public -----------------------------------------------------------------
-    def submit(self, prompt: str, seed: int, ctx: np.ndarray | None = None, seconds: float | None = None):
-        """Returns a concurrent Future of (wav_bytes, tail_latents, info). The clip length is fixed by the latent window."""
-        return self._pool.submit(self._generate, prompt, seed, ctx)
+    def submit(self, prompt: str, seed: int, ctx: np.ndarray | None = None, seconds: float | None = None, land: np.ndarray | None = None):
+        """Returns a concurrent Future of (wav_bytes, tail_latents, info). The clip length is fixed by the latent window.
+
+        `land` fixes the end of the clip as well as its start: those latents become the last frames of `main`,
+        so the clip leads from one piece of music into another (a bridge)."""
+        return self._pool.submit(self._generate, prompt, seed, ctx, land)
 
     def warm(self):
         return self._pool.submit(self._load)
@@ -106,7 +109,7 @@ class Engine:
             self._cond[prompt] = (cross, glob)
         return self._cond[prompt]
 
-    def _generate(self, prompt: str, seed: int, ctx: np.ndarray | None):
+    def _generate(self, prompt: str, seed: int, ctx: np.ndarray | None, land: np.ndarray | None = None):
         self._load()
         from models.defs.sa3_pipeline import build_pingpong_schedule, patched_decode, sample_flow_pingpong
         mx, dtype = self.mx, self.dtype
@@ -116,11 +119,16 @@ class Engine:
 
         noise = mx.random.normal((1, 256, T_TOTAL), dtype=dtype, key=mx.random.key(seed))
         local, paste = None, None
-        if k:
+        if k or land is not None:
             lat = np.zeros((1, 256, T_TOTAL), dtype=np.float32)
-            lat[0, :, :k] = ctx
             keep_np = np.zeros((1, 1, T_TOTAL), dtype=np.float32)
-            keep_np[:, :, :k] = 1.0
+            if k:
+                lat[0, :, :k] = ctx
+                keep_np[:, :, :k] = 1.0
+            if land is not None:
+                a = k + MAIN - land.shape[-1]
+                lat[0, :, a:k + MAIN] = land
+                keep_np[:, :, a:k + MAIN] = 1.0
             keep, ctx_lat = mx.array(keep_np), mx.array(lat)
             local = mx.concatenate([keep, ctx_lat * keep], axis=1).transpose(0, 2, 1).astype(dtype)
             paste = (ctx_lat.astype(dtype), keep)

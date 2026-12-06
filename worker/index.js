@@ -118,7 +118,7 @@ async function market(request, env, ctx) {
     if (open) {
       const [mb, tr] = await Promise.all([
         get(`${base}/bars`, { feed: "iex", timeframe: "1Min", start: iso(now - 6 * 864e5), end: iso(now), sort: "desc", limit: "420" }),
-        get(`${base}/trades`, { feed: "iex", start: iso(now - 7 * 60000), end: iso(now), sort: "asc", limit: "10000" }),
+        get(`${base}/trades`, { feed: "iex", start: iso(now - 9 * 60000), end: iso(now), sort: "asc", limit: "10000" }),
       ]);
       minutes = (mb.bars || []).reverse().map(b => [Date.parse(b.t), b.o, b.h, b.l, b.c, b.v]).filter(b => b[0] + 60000 <= now);      // closed minutes only
       for (const t of tr.trades || []) {                           // trades -> one-second candles

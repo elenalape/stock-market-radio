@@ -110,7 +110,18 @@ The player reads one-second candles straight from the exchange, works out the mo
 from the five minutes before it, and plays that mood's next segment about 5 seconds after the interval closes.
 The mood depends only on trades that have already happened, so every listener computes the same answer and
 hears the same broadcast, with no server and no generation cost. While a mood holds the music runs on
-seamlessly; when it changes, the new mood fades in over the old one.
+seamlessly.
+
+Mood changes are bridged rather than cut:
+
+```bash
+SA3_DIT=medium .venv/bin/python -m server.broadcast bridges BTC ETH SOL     # after the library; ~30 min a station
+```
+
+For every pair of moods and every other segment boundary this renders a 24-second bridge: it starts from the
+end of the old mood's music at that point, is written to the new mood's prompt, and is pinned to end on the
+new mood's own music, so both joins are seamless and the model composes the way across. A change that falls
+between two bridge points cuts over at once for a breakout or a sell-off and waits one interval otherwise.
 
 To hear the broadcast files before uploading anything, run the studio server and open
 `http://localhost:4173/?media=/media`.

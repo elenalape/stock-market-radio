@@ -4,6 +4,7 @@
     python -m server.broadcast session BTC 2020-03-12   one replay session   [--speed 30]
     python -m server.broadcast live BTC ETH SOL         live radio, until stopped
     python -m server.broadcast library BTC ETH SOL      the clip library live radio plays from   [--clips 20]
+    python -m server.broadcast bridges BTC ETH SOL      transitions between moods for the library (render the library first)
     python -m server.broadcast site                     the static website -> dist/site
     python -m server.broadcast cors                     allow browsers to read the R2 bucket (once)
 
@@ -276,6 +277,52 @@ async def render_library(store: Store, app, symbol: str, clips: int):
     store.put(f"{LIB}/{symbol}/index.json", json.dumps(index).encode(), SHORT)
 
 
+async def render_bridges(store: Store, app, symbol: str):
+    """One bridge for every pair of moods at every clip boundary of the library.
+
+    A bridge starts from the end of mood A's music at that point, is written to mood B's prompt, and ends on
+    mood B's own music one clip later, so live radio can change mood without a cut: the model composes the way across."""
+    import hashlib
+    import numpy as np
+    from .engine import CTX, MAIN, POST, PRE, SAMPLE_RATE, SPL
+    from .mood import MOODS, prompt_for
+    st, eng, edge = app.station(symbol), app.engine, CTX["bridge"]
+    index = store.get_json(f"{LIB}/{symbol}/index.json")
+    if not index:
+        sys.exit(f"Render the library for {symbol} first")
+
+    def tails(mood):
+        folder = app.AUDIO / f"lib_{symbol}_{mood}_{eng.dit_name}"
+        clips = index["moods"][mood]["count"] // 2
+        out = []
+        for i in range(clips):
+            hit = sorted(folder.glob(f"{i}-*.npy"))
+            if len(hit) != 1:
+                sys.exit(f"{folder.name}: expected one saved ending for clip {i}, found {len(hit)}. Render the library again.")
+            out.append(np.load(hit[0])[:, -edge:])
+        return out
+    ends = {m: tails(m) for m in MOODS}
+    done, t0 = 0, time.time()
+    for a in MOODS:
+        for b in MOODS:
+            if a == b:
+                continue
+            n = min(len(ends[a]), len(ends[b]))
+            prompt = " ".join(prompt_for(st, b)[:2])
+            for c in range(n):                                    # the boundary before clip c, i.e. before segment 2c
+                key = f"{LIB}/{symbol}/bridge/{a}-{b}/{2 * c:03d}.mp3"
+                f = MEDIA / key
+                if not f.exists():
+                    seed = int(hashlib.sha1(key.encode()).hexdigest()[:8], 16) % (2 ** 31)
+                    wav, _, _ = await asyncio.wrap_future(eng.submit(prompt, seed, ends[a][c - 1], land=ends[b][c]))
+                    mp3 = await asyncio.to_thread(to_mp3, wav)
+                    await asyncio.to_thread(store.put, key, mp3, IMMUTABLE)
+                done += 1
+            print(f"[bridges] {symbol} {a} -> {b}: {n}  ({done} so far, {time.time() - t0:.0f}s)", flush=True)
+    index["bridges"] = {"seconds": MAIN * SPL / SAMPLE_RATE, "pre": PRE * SPL / SAMPLE_RATE, "post": POST * SPL / SAMPLE_RATE}
+    store.put(f"{LIB}/{symbol}/index.json", json.dumps(index).encode(), SHORT)
+
+
 # ------------------------------------------------------------------ site
 def build_site():
     import subprocess
@@ -292,6 +339,7 @@ def main():
     sub.add_parser("live").add_argument("symbols", nargs="+")
     p = sub.add_parser("library")
     p.add_argument("symbols", nargs="+"), p.add_argument("--clips", type=int, default=20)
+    sub.add_parser("bridges").add_argument("symbols", nargs="+")
     sub.add_parser("site")
     sub.add_parser("cors")
     a = ap.parse_args()
@@ -315,6 +363,9 @@ def main():
         elif a.cmd == "library":
             for s in a.symbols:
                 await render_library(store, app, s.upper(), a.clips)
+        elif a.cmd == "bridges":
+            for s in a.symbols:
+                await render_bridges(store, app, s.upper())
         else:
             await run_live(store, app, [s.upper() for s in a.symbols])
 
