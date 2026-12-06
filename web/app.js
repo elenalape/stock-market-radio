@@ -726,7 +726,7 @@
       const s = CFG.stations[t]; s.pos = 7 + i * (86 / (keys.length - 1));
       const b = document.createElement('button'); b.className = 'st'; b.style.left = s.pos + '%'; b.dataset.t = t;
       b.innerHTML = `<span class="f">${s.freq}</span><span class="t">${t}</span><span class="n">${s.name}${s.kind === 'crypto' ? '<i>24/7</i>' : ''}</span>`;
-      b.onclick = () => tune({ sym: t }); el.dial.appendChild(b);
+      b.onclick = () => tune({ sym: t, live: true }); el.dial.appendChild(b);      // the dial is the live radio: a station click leaves any replay
     });
     const c = document.createElement('button'); c.className = 'st'; c.id = 'customSt'; c.hidden = true; el.dial.appendChild(c);
     for (const id of FEATURED) {                       // the other storied sessions still exist; they are just not on the front page
@@ -739,10 +739,11 @@
     }
   }
 
-  function tune({ sym, date, replay }) {
+  function tune({ sym, date, replay, live }) {
     if (replay && S.mode === 'live') setModeUI('replay');
     if (sym) S.sym = sym;
     if (date) S.date = date;
+    if (live && S.mode !== 'live') { setModeUI('live'); S.date = utcDay(-1); }      // if this station has no live radio, the lines below fall back to its latest day, not the replay's date
     if (S.mode === 'live' && st().kind !== 'crypto' && !(API && CFG.stations[S.sym])) setModeUI('replay');
     if (MEDIA && !API && S.mode === 'replay' && !date && !archived(S.sym, S.date) && archived(S.sym)) S.date = archived(S.sym).date;
     else if (S.mode === 'replay' && st().kind !== 'crypto' && !date) S.date = lastWeekday(S.date >= utcDay() ? utcDay(-1) : S.date);
