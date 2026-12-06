@@ -885,7 +885,7 @@
     a.href = URL.createObjectURL(clipWav(cur.src.buffer, m.pre + cur.skip, m.main));
     a.download = `stonksfm_${S.sym}_${part}_${m.bpm}bpm_${stamp}.wav`;
     a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
-    $('#dlTxt').textContent = 'Saved'; setTimeout(() => { $('#dlTxt').textContent = 'Download this clip'; }, 1500);
+    $('#dl').classList.add('done'); setTimeout(() => $('#dl').classList.remove('done'), 1500);
   };
   seg('#speedSeg', v => { if (+v === S.speed) return; S.speed = +v; load(S.t); });
 

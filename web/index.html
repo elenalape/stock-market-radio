@@ -153,15 +153,17 @@
   .label .tag { border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-size: 9.5px; }
   .seg.src { width: 100%; }
   .seg.src button { flex: 1; justify-content: center; }
-  .dl { margin-top: 12px; width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; font-size: 13px; background: var(--panel-2); color: inherit; }
-  .dl svg { width: 15px; height: 15px; color: var(--amber); }
-  .dl:hover:not(:disabled) { border-color: var(--amber); }
-  .dl:disabled { opacity: .45; cursor: default; }
-  #dlHint { margin-top: 6px; }
+  .dl { margin-left: auto; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 6px; color: var(--muted); }
+  .dl svg { width: 15px; height: 15px; grid-area: 1 / 1; }
+  .dl .tick { display: none; color: var(--amber); }
+  .dl.done .tick { display: block; }
+  .dl.done .arrow { display: none; }
+  .dl:hover:not(:disabled) { color: var(--amber); background: var(--panel-2); }
+  .dl:disabled { opacity: .35; cursor: default; }
   #prompt { margin: 0; font-family: var(--mono); font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px; color: var(--muted); min-height: 90px; }
   #prompt .fx { color: var(--dim); }
   #prompt .mk { color: var(--mood); transition: color .5s; }
-  .legend { display: flex; gap: 12px; font-size: 10.5px; color: var(--dim); margin-top: 6px; }
+  .legend { display: flex; gap: 12px; font-size: 10.5px; color: var(--dim); margin-top: 6px; align-items: center; }
   .legend i { display: inline-block; width: 7px; height: 7px; border-radius: 2px; margin-right: 5px; background: var(--muted); }
   .legend .m i { background: var(--mood); }
   .lookup { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
@@ -322,12 +324,13 @@
       <div id="srcAi">
         <div class="label">Generated with Stable Audio 3 · prompt for this track</div>
         <pre id="prompt"></pre>
-        <div class="legend"><span><i></i>fixed by the station</span><span class="m"><i></i>driven by the market</span></div>
-        <button class="dl" id="dl" disabled title="Save the clip that is playing as a WAV file">
-          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m0 0L4.5 6.5M8 10l3.5-3.5M2.5 13.5h11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
-          <span id="dlTxt">Download this clip</span>
-        </button>
-        <p class="hint" id="dlHint">A WAV of the clip on air, cut to its exact length, with the tempo and mood in the file name.</p>
+        <div class="legend">
+          <span><i></i>fixed by the station</span><span class="m"><i></i>driven by the market</span>
+          <button class="dl" id="dl" disabled title="Download this clip (WAV)" aria-label="Download this clip as a WAV file">
+            <svg class="arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m0 0L4.5 6.5M8 10l3.5-3.5M2.5 13.5h11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <svg class="tick" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
       </div>
       <!-- real-artists source (phase 2), hidden
       <div id="srcArtists" hidden>
