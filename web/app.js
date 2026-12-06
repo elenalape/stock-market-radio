@@ -139,7 +139,7 @@
       }
       g.gain.setValueAtTime(1, Math.max(endAC, when + .1)); g.gain.linearRampToValueAtTime(0, endAC + post);
       src.start(when, offset + pre - lead + (c.skip || 0)); src.stop(endAC + post + .05);
-      const rec = { src, gain: g, startAC, endAC, meta: c.meta };
+      const rec = { src, gain: g, startAC, endAC, meta: c.meta, skip: c.skip || 0 };
       src.onended = () => { const j = this.sched.indexOf(rec); if (j >= 0) this.sched.splice(j, 1); };
       this.sched.push(rec); this.last = rec;
     },
@@ -843,6 +843,7 @@
   let bufTick = 0;
   function renderBuf(t) {
     if (t - bufTick < 250) return; bufTick = t;
+    $('#dl').disabled = !(S.playing && !S.error && P.current());
     if (S.error || !S.playing) return setBuf('off', S.error ? 'off air' : 'paused');
     const meta = P.lastMeta, how = meta ? (MEDIA ? 'from the broadcast' : meta.cached ? 'last clip from cache' : `last clip written in ${(meta.ms / 1000).toFixed(1)} s`) : '';
     if (S.mode !== 'live' && MEDIA && P.stalled) return setBuf('wait', S.audio.length < S.clips.length && P.next >= S.audio.length ? 'writing the next clip…' : 'tuning in…', how);
@@ -865,6 +866,27 @@
   }
   seg('#modeSeg', v => { if (v === S.mode) return; if (v === 'live' && ((st().kind !== 'crypto' && !(API && CFG.stations[S.sym])) || (MEDIA && !API && CFG.live.length && !CFG.live.includes(S.sym)))) S.sym = (MEDIA && !API && CFG.live[0]) || 'BTC'; setModeUI(v); load(); });
   // seg('#srcSeg', v => { $('#srcAi').hidden = v !== 'ai'; $('#srcArtists').hidden = v !== 'artists'; });
+  // Save the clip on air as a WAV: just its main part, so it is exactly as long as its bars and drops into a project.
+  function clipWav(buffer, from, seconds) {
+    const sr = buffer.sampleRate, a = Math.round(from * sr), n = Math.min(Math.round(seconds * sr), buffer.length - a), ch = buffer.numberOfChannels;
+    const out = new DataView(new ArrayBuffer(44 + n * ch * 2)), str = (o, t) => [...t].forEach((c, i) => out.setUint8(o + i, c.charCodeAt(0)));
+    str(0, 'RIFF'); out.setUint32(4, 36 + n * ch * 2, true); str(8, 'WAVEfmt '); out.setUint32(16, 16, true); out.setUint16(20, 1, true);
+    out.setUint16(22, ch, true); out.setUint32(24, sr, true); out.setUint32(28, sr * ch * 2, true); out.setUint16(32, ch * 2, true); out.setUint16(34, 16, true);
+    str(36, 'data'); out.setUint32(40, n * ch * 2, true);
+    const data = Array.from({ length: ch }, (_, c) => buffer.getChannelData(c));
+    for (let i = 0, o = 44; i < n; i++) for (let c = 0; c < ch; c++, o += 2) out.setInt16(o, Math.round(clamp(data[c][a + i], -1, 1) * 32767), true);
+    return new Blob([out], { type: 'audio/wav' });
+  }
+  $('#dl').onclick = () => {
+    const cur = P.current(); if (!cur) return;
+    const m = cur.meta, part = /\/bridge\//.test(m.id || '') ? `${m.id.split('/')[2]}-bridge` : m.mood;
+    const stamp = S.mode === 'live' ? 'live' : `${S.date}_${hhmm(S.t).replace(':', '')}`;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(clipWav(cur.src.buffer, m.pre + cur.skip, m.main));
+    a.download = `stonksfm_${S.sym}_${part}_${m.bpm}bpm_${stamp}.wav`;
+    a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    $('#dlTxt').textContent = 'Saved'; setTimeout(() => { $('#dlTxt').textContent = 'Download this clip'; }, 1500);
+  };
   seg('#speedSeg', v => { if (+v === S.speed) return; S.speed = +v; load(S.t); });
 
   $('#spoil').onchange = e => { S.spoilers = e.target.checked; S.snap = true; };
