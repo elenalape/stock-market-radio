@@ -8,6 +8,9 @@ triumphant, sell-offs sound tense, quiet stretches drift. Audio is written by St
 - **Replay** a storied session (Black Thursday, the FTX collapse, Nvidia's November).
 - **Live** radio for BTC, ETH and SOL, which never close.
 
+Every station has an address: `/` is live Bitcoin, `/live/eth` is a live station, and
+`/replay/btc/2022-11-08` is a replayed day (add `?speed=10` for a speed other than 30x).
+
 ## How it is put together
 
 ```
