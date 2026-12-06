@@ -32,13 +32,14 @@ STATIONS = {
 
 # days worth hearing
 SESSIONS = [
-    {"t": "BTC", "date": "2020-03-12", "label": "Black Thursday"},
-    {"t": "ETH", "date": "2022-09-15", "label": "The Merge"},
     {"t": "BTC", "date": "2022-11-08", "label": "FTX collapse"},
-    {"t": "BTC", "date": "2025-10-10", "label": "Liquidation cascade"},
-    {"t": "NVDA", "date": "2026-11-12", "label": "Huang resigns"},
     {"t": "NVDA", "date": "2026-11-20", "label": "The \u221214% Friday"},
-    {"t": "NVDA", "date": "2026-11-23", "label": "Huang returns"},
+    {"t": "ETH", "date": "2022-09-15", "label": "The Merge"},
+    # rendered and still in the bucket, just off the front page for now:
+    # {"t": "BTC", "date": "2020-03-12", "label": "Black Thursday"},
+    # {"t": "BTC", "date": "2025-10-10", "label": "Liquidation cascade"},
+    # {"t": "NVDA", "date": "2026-11-12", "label": "Huang resigns"},
+    # {"t": "NVDA", "date": "2026-11-23", "label": "Huang returns"},
 ]
 
 

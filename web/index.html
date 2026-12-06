@@ -87,7 +87,7 @@
   .date button { color: var(--muted); padding: 4px 3px; font-size: 13px; }
   .date button:hover { color: var(--text); }
   .date.is-live input, .date.is-live button { opacity: .35; pointer-events: none; }
-  .chips { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; margin-left: auto; }
+  .chips { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; }
   .chips-label { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: var(--dim); margin-right: 2px; }
   .chip { border: 1px solid var(--line); border-radius: 99px; padding: 6px 11px; font-size: 12px; color: var(--muted); background: var(--panel); white-space: nowrap; }
   .chip b { font-family: var(--mono); font-weight: 600; color: var(--text); margin-right: 5px; }
@@ -235,7 +235,9 @@
         <p>Hear the tape.</p>
       </div>
     </div>
+    <!-- model badge, hidden for now
     <span class="badge" id="modelBadge">Stable Audio 3 · local</span>
+    -->
     <div class="seg" id="modeSeg" role="group" aria-label="Mode">
       <button data-v="replay" class="on">Replay a day</button>
       <button data-v="live"><i class="live-dot"></i>Live</button>
@@ -247,6 +249,7 @@
       <div class="dial" id="dial"><div class="needle" id="needle"></div></div>
     </div>
     <div class="tuner-row">
+      <!-- ticker search and date picker, hidden for now (the script copes with them being absent)
       <label class="field search">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/></svg>
         <input id="search" placeholder="Tune to any ticker…" autocomplete="off" spellcheck="false" maxlength="6" aria-label="Tune to any ticker">
@@ -256,6 +259,7 @@
         <input type="date" id="date" aria-label="Session date">
         <button id="nextDay" aria-label="Next day">▶</button>
       </div>
+      -->
       <div class="chips" id="chips"><span class="chips-label">Storied sessions</span></div>
     </div>
   </section>
