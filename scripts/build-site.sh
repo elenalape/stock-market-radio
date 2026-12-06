@@ -13,6 +13,7 @@ rm -rf dist/site
 mkdir -p dist/site/web
 cp web/index.html dist/site/index.html
 cp web/app.js dist/site/web/app.js
+cp web/favicon.svg web/favicon.ico web/apple-touch-icon.png web/og.png dist/site/      # icons and the link-preview image live at the site root
 printf 'window.RADIO_MEDIA = "%s";\n' "$MEDIA_URL" > dist/site/web/config.js
 echo "[site] dist/site is ready. It reads the broadcast from $MEDIA_URL"
 
