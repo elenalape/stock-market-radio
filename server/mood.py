@@ -41,8 +41,8 @@ SESSIONS = [
     # rendered and still in the bucket, just off the front page for now:
     # {"t": "BTC", "date": "2020-03-12", "label": "Black Thursday"},
     # {"t": "BTC", "date": "2025-10-10", "label": "Liquidation cascade"},
-    # {"t": "NVDA", "date": "2026-11-12", "label": "Huang resigns"},
-    # {"t": "NVDA", "date": "2026-11-23", "label": "Huang returns"},
+    # {"t": "NVDA", "date": "2026-11-12", "label": "The +10% Thursday"},
+    # {"t": "NVDA", "date": "2026-11-23", "label": "Whipsaw Monday"},
 ]
 
 

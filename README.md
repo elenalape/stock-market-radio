@@ -126,6 +126,10 @@ provider's terms before running this for an audience.
 
 ## Licence
 
-The code is MIT licensed; see `LICENSE`. Stable Audio 3 and its weights belong to Stability AI and come
-under their own licence, which applies to anyone running the model and to how the generated audio may
-be used.
+The code is MIT licensed; see `LICENSE`.
+
+`server/engine.py` runs Stability AI's [Stable Audio 3](https://github.com/Stability-AI/stable-audio-3)
+code (MIT licence, Copyright (c) 2026 Stability AI), and its generation loop is adapted from that
+repository's MLX reference scripts. The model weights come under the
+[Stability AI Community License](https://stability.ai/license), which applies to anyone running the
+model and to how the generated audio may be used.

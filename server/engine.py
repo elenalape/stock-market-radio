@@ -12,6 +12,11 @@ Every clip is generated in one fixed-size latent window so the DiT is loaded onc
 
 The tail after `main` is never broadcast as-is. Generating it stops the model from writing an
 ending into every clip, and it doubles as fade-out material when the next clip is a hard cut.
+
+The model, its sampler and its decoder are Stability AI's, imported from their repository
+(https://github.com/Stability-AI/stable-audio-3, MIT licence, Copyright (c) 2026 Stability AI).
+The generation loop in `_generate`, including the guidance step, is adapted from that repository's
+MLX reference scripts (optimized/mlx/scripts).
 """
 from __future__ import annotations
 
