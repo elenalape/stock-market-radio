@@ -273,7 +273,7 @@
         <div class="ohlc" id="ohlc"></div>
         <div class="head-right">
           <span class="livepill" id="livePill" hidden><i class="live-dot"></i><span id="livePillTxt">behind the tape</span></span>
-          <label class="switch" title="Show the rest of the day before it plays">
+          <label class="switch" id="spoilSwitch" title="Show the rest of the day before it plays">
             <input type="checkbox" id="spoil"><i></i><span>Show the future</span>
           </label>
         </div>
@@ -307,16 +307,19 @@
         <div class="meter"><span class="l">Tempo</span><span class="bar"><i id="mBpm"></i></span><span class="v" id="vBpm"></span><span class="why" id="wBpm"></span></div>
       </div>
 
+      <!-- music source switch, hidden until there is a second source
       <div class="seg small src" id="srcSeg" role="group" aria-label="Music source">
         <button data-v="ai" class="on">AI · Stable Audio 3</button>
         <button data-v="artists">Real artists <em>phase 2</em></button>
       </div>
+      -->
 
       <div id="srcAi">
-        <div class="label">Prompt for this track</div>
+        <div class="label">Generated with Stable Audio 3 · prompt for this track</div>
         <pre id="prompt"></pre>
         <div class="legend"><span><i></i>fixed by the station</span><span class="m"><i></i>driven by the market</span></div>
       </div>
+      <!-- real-artists source (phase 2), hidden
       <div id="srcArtists" hidden>
         <div class="label">Mood lookup <span class="tag">phase 2</span></div>
         <div class="lookup">
@@ -327,6 +330,7 @@
         <p class="hint">Same three numbers. Instead of becoming a prompt, they pick the nearest real track from a mood-tagged library.</p>
         <div class="skel"><i></i><i></i></div>
       </div>
+      -->
 
       <div>
         <div class="label">Earlier this session</div>
@@ -341,7 +345,7 @@
     <button id="play" aria-label="Play"></button>
     <div class="clock"><b id="clock">--:--</b><span id="tz">UTC</span></div>
     <div class="scrub"><span id="scrubA">00:00</span><input type="range" id="scrub" min="0" max="1440" step="0.01" value="0" aria-label="Seek within the session"><span id="scrubB">24:00</span></div>
-    <div class="speed">
+    <div class="speed" id="speedBox">
       <div class="seg small" id="speedSeg" role="group" aria-label="Playback speed">
         <button data-v="1">1×</button><button data-v="10">10×</button><button data-v="30" class="on">30×</button><button data-v="60">60×</button>
       </div>
