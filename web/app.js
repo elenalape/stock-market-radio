@@ -505,6 +505,7 @@
   addEventListener('popstate', () => { if (CFG) applyRoute(); });
 
   async function load(keepT) {
+    if (keepT !== undefined) navMode = 'replace';      // a speed change keeps the place: same history entry
     syncUrl();
     const tok = ++S.tok;
     P.reset(); clearInterval(liveTimer);
@@ -863,7 +864,7 @@
   }
   seg('#modeSeg', v => { if (v === S.mode) return; if (v === 'live' && ((st().kind !== 'crypto' && !(API && CFG.stations[S.sym])) || (MEDIA && !API && CFG.live.length && !CFG.live.includes(S.sym)))) S.sym = (MEDIA && !API && CFG.live[0]) || 'BTC'; setModeUI(v); load(); });
   seg('#srcSeg', v => { $('#srcAi').hidden = v !== 'ai'; $('#srcArtists').hidden = v !== 'artists'; });
-  seg('#speedSeg', v => { if (+v === S.speed) return; S.speed = +v; navMode = 'replace'; load(S.t); });
+  seg('#speedSeg', v => { if (+v === S.speed) return; S.speed = +v; load(S.t); });
 
   $('#spoil').onchange = e => { S.spoilers = e.target.checked; S.snap = true; };
   $('#vol').oninput = e => { if (P.master) P.master.gain.value = +e.target.value; };
