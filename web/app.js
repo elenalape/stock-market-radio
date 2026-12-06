@@ -209,9 +209,10 @@
         let c;
         try {
           const it = await libProgram(k), n = X.moods[it.mood].count, num = x => String(x).padStart(3, '0');
+          const dir = m => X.moods[m].dir || m;                        // a re-rendered mood lives under a new name: library files are cached for good
           let j = it.j, bridge = null;
           if (it.bridge) {
-            const id = `${sym}/bridge/${it.from}-${it.mood}/${num(j)}`;
+            const id = `${sym}/bridge/${dir(it.from)}-${dir(it.mood)}/${num(j)}`;
             if (this.lastId === id && this.lastK === it.k + 1) { k = it.k + 2; continue; }      // already on air
             bridge = await libSeg(sym, id, it.mood, X.bridges).catch(() => null);          // a missing bridge: cut to the new mood instead
             if (!bridge) j = ((k % n) + n) % n;
@@ -220,17 +221,17 @@
             const seg = bridge, id = seg.meta.id, k0 = it.k;
             const join = k === k0 && this.lastK === k0 - 1 && !!this.last && this.tail === `${it.from}@${j || n}`;
             c = { ...seg, meta: { ...seg.meta, join, mode: 'bridge' } };
-            libSeg(sym, `${sym}/${it.mood}/${num((j + 2) % n)}`, it.mood).catch(() => {});
+            libSeg(sym, `${sym}/${dir(it.mood)}/${num((j + 2) % n)}`, it.mood).catch(() => {});
             if (gen !== this.gen) return;
             this.lastMeta = c.meta;
             this.air(k0, c, L, D, 2, k !== k0);
             this.tail = `${it.mood}@${j + 2}`; this.lastId = id; k = k0 + 2;
             continue;
           }
-          const seg = await libSeg(sym, `${sym}/${it.mood}/${num(j)}`, it.mood);
+          const seg = await libSeg(sym, `${sym}/${dir(it.mood)}/${num(j)}`, it.mood);
           const join = this.lastK === k - 1 && !!this.last && j !== 0 && this.tail === `${it.mood}@${j}`;
           c = { ...seg, meta: { ...seg.meta, join, mode: join ? 'continue' : 'cut' } };
-          libSeg(sym, `${sym}/${it.mood}/${num((j + 1) % n)}`, it.mood).catch(() => {});      // have the likely next one ready
+          libSeg(sym, `${sym}/${dir(it.mood)}/${num((j + 1) % n)}`, it.mood).catch(() => {});      // have the likely next one ready
           if (gen !== this.gen) return;
           this.lastMeta = c.meta;
           this.air(k, c, L, D);

@@ -19,7 +19,10 @@ MOODS = {
 
 STATIONS = {
     # crypto: 24/7, live + any day since 2017
-    "BTC":  {"name": "Bitcoin",    "kind": "crypto", "pair": "BTCUSDT", "freq": "88.1",  "bpm": 124, "flavor": "House & techno", "genre": "Genre: House, Genre: Techno"},
+    # "moods" replaces a mood's description for one station. "dir" names its files in the live library:
+    # change it whenever the description changes, because library files are cached for good.
+    "BTC":  {"name": "Bitcoin",    "kind": "crypto", "pair": "BTCUSDT", "freq": "88.1",  "bpm": 124, "flavor": "House & techno", "genre": "Genre: House, Genre: Techno",
+             "moods": {"breakout": {"dir": "breakout-2", "desc": "uplifting piano house, big bright piano chords, soulful and jubilant, bouncing bassline, crisp claps and shakers, classic club energy, rich full mix, major key"}}},
     "ETH":  {"name": "Ethereum",   "kind": "crypto", "pair": "ETHUSDT", "freq": "91.5",  "bpm": 108, "flavor": "Synthwave",      "genre": "Genre: Synthwave, Genre: Electro"},
     "SOL":  {"name": "Solana",     "kind": "crypto", "pair": "SOLUSDT", "freq": "94.9",  "bpm": 132, "flavor": "UK garage",      "genre": "Genre: UK Garage, Genre: Breakbeat"},
     # stocks: regular session; live during market hours
@@ -112,4 +115,10 @@ def bpm_for(station: dict, mood: str) -> int:
 def prompt_for(station: dict, mood: str) -> tuple[str, str, int]:
     """(fixed part, market-driven part, bpm). The full prompt is the two joined by a space."""
     bpm = bpm_for(station, mood)
-    return (f"TrackType: Music, VocalType: Instrumental, {station['genre']}.", f"{MOODS[mood]['desc']}, {bpm} BPM", bpm)
+    desc = station.get("moods", {}).get(mood, {}).get("desc") or MOODS[mood]["desc"]
+    return (f"TrackType: Music, VocalType: Instrumental, {station['genre']}.", f"{desc}, {bpm} BPM", bpm)
+
+
+def lib_dir(station: dict, mood: str) -> str:
+    """Folder of a mood's files in a station's live library."""
+    return station.get("moods", {}).get(mood, {}).get("dir") or mood

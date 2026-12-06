@@ -238,19 +238,22 @@ async def run_live(store: Store, app, symbols: list[str]):
 LIB = "lib/v1"                                        # bump the version when segments change: the files are cached forever
 
 
-async def render_library(store: Store, app, symbol: str, clips: int):
+async def render_library(store: Store, app, symbol: str, clips: int, only: list[str] | None = None):
     """For each mood, one continuous piece (a chain of clips, each continuing the last) cut into half-clip segments.
 
     Segment n+1 picks up exactly where segment n stops, so live radio can stay in a mood seamlessly and
     change mood at any segment boundary. Each file is [pre-roll | segment | post-roll], like a clip."""
     import numpy as np
     from .engine import MAIN, POST, PRE, SAMPLE_RATE, SPL, from_wav, to_wav
-    from .mood import MOODS
+    from .mood import MOODS, lib_dir
     st = app.station(symbol)
     seg, pre_n, post_n = (MAIN // 2) * SPL, PRE * SPL, POST * SPL
     index = {"symbol": symbol, "seconds": seg / SAMPLE_RATE, "pre": pre_n / SAMPLE_RATE, "post": post_n / SAMPLE_RATE, "moods": {}}
-    for mood in MOODS:
-        folder = app.AUDIO / f"lib_{symbol}_{mood}_{app.engine.dit_name}"
+    if only:                                                      # re-rendering some moods: keep the rest of the index (and its bridges) as it is
+        index = store.get_json(f"{LIB}/{symbol}/index.json") or index
+    for mood in only or MOODS:
+        name = lib_dir(st, mood)
+        folder = app.AUDIO / f"lib_{symbol}_{name}_{app.engine.dit_name}"
         prev, piece, t0 = "", None, time.time()
         for i in range(clips):
             resp = await app.produce(folder, i, mood, prev, st, {})
@@ -271,13 +274,13 @@ async def render_library(store: Store, app, symbol: str, clips: int):
         padded = np.concatenate([np.zeros((2, pre_n), np.float32), piece], axis=1)
         for j in range(count):
             mp3 = await asyncio.to_thread(to_mp3, to_wav(padded[:, j * seg:j * seg + pre_n + seg + post_n]))
-            await asyncio.to_thread(store.put, f"{LIB}/{symbol}/{mood}/{j:03d}.mp3", mp3, IMMUTABLE)
-        index["moods"][mood] = {"count": count, "bpm": meta["bpm"], "fixed": meta["fixed"], "driven": meta["driven"]}
+            await asyncio.to_thread(store.put, f"{LIB}/{symbol}/{name}/{j:03d}.mp3", mp3, IMMUTABLE)
+        index["moods"][mood] = {"count": count, "bpm": meta["bpm"], "fixed": meta["fixed"], "driven": meta["driven"], **({"dir": name} if name != mood else {})}
         print(f"[library] {symbol} {mood}: {count} segments, {count * seg / SAMPLE_RATE / 60:.1f} min  ({time.time() - t0:.0f}s)", flush=True)
     store.put(f"{LIB}/{symbol}/index.json", json.dumps(index).encode(), SHORT)
 
 
-async def render_bridges(store: Store, app, symbol: str):
+async def render_bridges(store: Store, app, symbol: str, only: list[str] | None = None):
     """One bridge for every pair of moods at every clip boundary of the library.
 
     A bridge starts from the end of mood A's music at that point, is written to mood B's prompt, and ends on
@@ -285,14 +288,14 @@ async def render_bridges(store: Store, app, symbol: str):
     import hashlib
     import numpy as np
     from .engine import CTX, MAIN, POST, PRE, SAMPLE_RATE, SPL
-    from .mood import MOODS, prompt_for
+    from .mood import MOODS, lib_dir, prompt_for
     st, eng, edge = app.station(symbol), app.engine, CTX["bridge"]
     index = store.get_json(f"{LIB}/{symbol}/index.json")
     if not index:
         sys.exit(f"Render the library for {symbol} first")
 
     def tails(mood):
-        folder = app.AUDIO / f"lib_{symbol}_{mood}_{eng.dit_name}"
+        folder = app.AUDIO / f"lib_{symbol}_{lib_dir(st, mood)}_{eng.dit_name}"
         clips = index["moods"][mood]["count"] // 2
         out = []
         for i in range(clips):
@@ -305,12 +308,12 @@ async def render_bridges(store: Store, app, symbol: str):
     done, t0 = 0, time.time()
     for a in MOODS:
         for b in MOODS:
-            if a == b:
+            if a == b or (only and a not in only and b not in only):
                 continue
             n = min(len(ends[a]), len(ends[b]))
             prompt = " ".join(prompt_for(st, b)[:2])
             for c in range(n):                                    # the boundary before clip c, i.e. before segment 2c
-                key = f"{LIB}/{symbol}/bridge/{a}-{b}/{2 * c:03d}.mp3"
+                key = f"{LIB}/{symbol}/bridge/{lib_dir(st, a)}-{lib_dir(st, b)}/{2 * c:03d}.mp3"
                 f = MEDIA / key
                 if not f.exists():
                     seed = int(hashlib.sha1(key.encode()).hexdigest()[:8], 16) % (2 ** 31)
@@ -319,6 +322,7 @@ async def render_bridges(store: Store, app, symbol: str):
                     await asyncio.to_thread(store.put, key, mp3, IMMUTABLE)
                 done += 1
             print(f"[bridges] {symbol} {a} -> {b}: {n}  ({done} so far, {time.time() - t0:.0f}s)", flush=True)
+    index = store.get_json(f"{LIB}/{symbol}/index.json") or index
     index["bridges"] = {"seconds": MAIN * SPL / SAMPLE_RATE, "pre": PRE * SPL / SAMPLE_RATE, "post": POST * SPL / SAMPLE_RATE}
     store.put(f"{LIB}/{symbol}/index.json", json.dumps(index).encode(), SHORT)
 
@@ -338,8 +342,9 @@ def main():
     p.add_argument("symbol"), p.add_argument("date"), p.add_argument("--speed", type=int, default=30)
     sub.add_parser("live").add_argument("symbols", nargs="+")
     p = sub.add_parser("library")
-    p.add_argument("symbols", nargs="+"), p.add_argument("--clips", type=int, default=20)
-    sub.add_parser("bridges").add_argument("symbols", nargs="+")
+    p.add_argument("symbols", nargs="+"), p.add_argument("--clips", type=int, default=20), p.add_argument("--moods", nargs="+")
+    p = sub.add_parser("bridges")
+    p.add_argument("symbols", nargs="+"), p.add_argument("--moods", nargs="+")
     sub.add_parser("site")
     sub.add_parser("cors")
     a = ap.parse_args()
@@ -362,10 +367,10 @@ def main():
             write_index(store, app)
         elif a.cmd == "library":
             for s in a.symbols:
-                await render_library(store, app, s.upper(), a.clips)
+                await render_library(store, app, s.upper(), a.clips, a.moods)
         elif a.cmd == "bridges":
             for s in a.symbols:
-                await render_bridges(store, app, s.upper())
+                await render_bridges(store, app, s.upper(), a.moods)
         else:
             await run_live(store, app, [s.upper() for s in a.symbols])
 
