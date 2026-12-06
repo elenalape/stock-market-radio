@@ -477,7 +477,36 @@
     }, MEDIA ? 2000 : 4000);
   }
 
+  // ---- the address bar names what is tuned in:  /  (live BTC)  ·  /live/eth  ·  /replay/btc/2022-11-08[?speed=10]
+  let navMode = 'replace';                             // the first load and back/forward replace the entry; tuning adds one
+  const pathOf = () => S.mode === 'live' ? (S.sym === 'BTC' ? '/' : `/live/${S.sym.toLowerCase()}`) : `/replay/${S.sym.toLowerCase()}/${S.date}`;
+  function syncUrl() {
+    const u = new URL(location.href);
+    u.pathname = pathOf();
+    if (S.mode === 'replay' && S.speed !== 30) u.searchParams.set('speed', S.speed); else u.searchParams.delete('speed');
+    const next = u.pathname + u.search;
+    if (next !== location.pathname + location.search) history[navMode === 'push' ? 'pushState' : 'replaceState'](null, '', next);
+    navMode = 'push';
+  }
+  function readRoute() {
+    const [kind, sym, date] = location.pathname.split('/').filter(Boolean), t = (sym || '').toUpperCase();
+    if (!/^[A-Z.\-]{1,6}$/.test(t)) return null;
+    if (kind === 'live') return { mode: 'live', sym: t };
+    if (kind === 'replay') return { mode: 'replay', sym: t, date: /^\d{4}-\d{2}-\d{2}$/.test(date || '') && !isNaN(Date.parse(date)) && date <= utcDay() ? date : null };
+    return null;
+  }
+  function applyRoute() {                              // anything that is not a station address is the front door: live Bitcoin
+    const r = readRoute() || { mode: 'live', sym: 'BTC' };
+    const sp = +new URLSearchParams(location.search).get('speed') || 30;
+    if (CFG.speeds.includes(sp) && sp !== S.speed) { S.speed = sp; segOn('#speedSeg', sp); }
+    setModeUI(r.mode); navMode = 'replace';
+    tune({ sym: r.sym, date: r.date });
+  }
+  addEventListener('popstate', () => { if (CFG) applyRoute(); });
+
   async function load(keepT) {
+    if (keepT !== undefined) navMode = 'replace';      // a speed change keeps the place: same history entry
+    syncUrl();
     const tok = ++S.tok;
     P.reset(); clearInterval(liveTimer);
     S.error = null; S.loading = true; S.k = []; S.N = 0; S.liveTracks = []; S.lastKey = ''; S.extra = 0; LV.clips.clear(); LV.beat = 0; LV.fresh = null;
@@ -903,11 +932,10 @@
       fetch('/cdn-cgi/trace').then(r => r.ok ? r.text() : '').then(t => { const m = /^ts=([\d.]+)/m.exec(t); if (m && !ASOF) S.offset = m[1] * 1000 - Date.now(); }).catch(() => {});
       if (ASOF) S.offset = ASOF - Date.now();
     }
-    S.sym = 'BTC'; setModeUI('live');        // the page opens on live Bitcoin
     buildDial(); renderStatic();
     window.radio = { S, P, LB };                 // handy in the console when tuning the mix
     requestAnimationFrame(loop);
     addEventListener('resize', () => S.snap = true);
-    load();
+    applyRoute();                            // opens on what the address names; with no station in it, live Bitcoin
   })();
 })();

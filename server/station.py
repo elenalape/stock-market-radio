@@ -260,7 +260,9 @@ async def config_js():
 
 
 @app.get("/")
-async def index():
+@app.get("/live/{rest:path}")            # station addresses are routes inside the page (web/app.js)
+@app.get("/replay/{rest:path}")
+async def index(rest: str = ""):
     return FileResponse(studio.ROOT / "web" / "index.html", headers={"Cache-Control": "no-store"})
 
 

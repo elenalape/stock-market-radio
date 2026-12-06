@@ -7,7 +7,8 @@
   "main": "worker/index.js",
   "compatibility_date": "2026-12-01",
   "keep_vars": true,                 // settings added in the dashboard survive each deploy
-  "assets": { "directory": "./dist/site", "binding": "ASSETS", "run_worker_first": ["/api/*"] },
+  // station addresses such as /live/eth and /replay/btc/2022-11-08 are routes inside the page: serve it for any path that is not a file
+  "assets": { "directory": "./dist/site", "binding": "ASSETS", "run_worker_first": ["/api/*"], "not_found_handling": "single-page-application" },
   "containers": [
     { "class_name": "Transmitter", "scheduling_policy": "durable_object", "images": { "base": { "dockerfile": "./Dockerfile" } } }
   ],
