@@ -608,7 +608,7 @@
       ctx.restore();
       if (plotW - px > 150) {
         ctx.fillStyle = C.dim; ctx.font = `italic 13px ${SERIF}`; ctx.textAlign = 'center';
-        ctx.fillText(S.mode === 'live' ? 'not yet traded' : 'not yet on air', px + (plotW - px) / 2, padT + priceH / 2);
+        // ctx.fillText(S.mode === 'live' ? 'not yet traded' : 'not yet on air', px + (plotW - px) / 2, padT + priceH / 2);
       }
     }
     ctx.restore();
@@ -744,7 +744,7 @@
     el.scrub.max = Math.max(1, S.N); el.scrub.disabled = live || !S.N;
     $('#scrubA').textContent = S.N ? hhmm(0) : '--:--';
     $('#scrubB').textContent = live ? 'now' : S.N ? (crypto && S.N === 1440 ? '24:00' : hhmm(S.N)) : '--:--';
-    $('#speedNote').textContent = live ? `real time · ~${Math.round(lagSeconds())} s behind` : S.speed === 1 ? 'real time' : `1 candle = ${60 / S.speed} s · ${Math.round((S.N || (crypto ? 1440 : 390)) / S.speed)} min in all`;
+    $('#speedNote').textContent = live ? '' /* the pill above the chart already says how far behind the music runs */ : S.speed === 1 ? 'real time' : `1 candle = ${60 / S.speed} s · ${Math.round((S.N || (crypto ? 1440 : 390)) / S.speed)} min in all`;
     $('#livePillTxt').textContent = `music runs ~${Math.round(lagSeconds())} s behind the tape`;
     // $('#modelBadge').textContent = CFG.label + (MEDIA ? ' · one broadcast for every listener' : '');
     renderPlay();
@@ -754,7 +754,7 @@
     const on = S.playing && !S.error;
     el.play.innerHTML = on ? ICON.pause : ICON.play; el.play.setAttribute('aria-label', on ? 'Pause' : 'Play');
     el.app.classList.toggle('paused', !on);
-    $('#onairTxt').textContent = S.error ? 'Off air' : on ? (S.mode === 'live' ? 'Live' : 'On air') : 'Paused';
+    $('#onairTxt').textContent = S.error ? 'Off air' : on ? (S.mode === 'live' ? 'Live' : 'Replay') : 'Paused';
   }
 
   function nowMood() {
@@ -777,7 +777,7 @@
     $('#wTen').textContent = `volatility ${q.z[qm].toFixed(1)}× its usual`;
     $('#wEne').textContent = `volume ${q.rv[qm].toFixed(1)}× its usual`;
     $('#wBpm').textContent = M ? `station ${s.bpm} ${M.off >= 0 ? '+' : '−'} ${Math.abs(M.off)} for mood` : '';
-    $('#lkV').textContent = val.toFixed(2); $('#lkT').textContent = ten.toFixed(2); $('#lkE').textContent = ene.toFixed(2);
+    // $('#lkV').textContent = val.toFixed(2); $('#lkT').textContent = ten.toFixed(2); $('#lkE').textContent = ene.toFixed(2);
     const k = S.k[m]; $('#ohlc').innerHTML = ['O', 'H', 'L', 'C'].map((n, i) => `<span><b>${n}</b>${money([k.o, k.h, k.l, k.c][i])}</span>`).join('');
 
     document.documentElement.style.setProperty('--mood', mood ? COLORS[mood] : C.dim);
@@ -791,7 +791,7 @@
     } else {
       $('#moodName').textContent = M.name;
       $('#moodSince').textContent = live ? `Live · ${tr ? 'on air since ' + hhmm(tr.s) : 'just tuned in'}`
-        : `Track ${ti + 1} of ${tracks.length} · on air since ${hhmm(tr.s)} · ${S.speed === 1 ? Math.round(tr.e - tr.s) + ' min' : mmss((tr.e - tr.s) * 60 / S.speed)} long`;
+        : `Track ${ti + 1} of ${tracks.length} · from ${hhmm(tr.s)} · ${S.speed === 1 ? Math.round(tr.e - tr.s) + ' min' : mmss((tr.e - tr.s) * 60 / S.speed)} long`;
       el.prompt.innerHTML = `<span class="fx">TrackType: Music, VocalType: Instrumental, ${s.genre}.</span> <span class="mk">${M.desc}, ${bpm} BPM</span>`;
     }
     const prev = tracks.slice(Math.max(0, ti - 3), Math.max(0, ti)).reverse();
@@ -815,8 +815,8 @@
   function renderBuf(t) {
     if (t - bufTick < 250) return; bufTick = t;
     if (S.error || !S.playing) return setBuf('off', S.error ? 'off air' : 'paused');
-    if (S.mode !== 'live' && MEDIA && P.stalled) return setBuf('wait', S.audio.length < S.clips.length && P.next >= S.audio.length ? 'writing the next clip…' : 'tuning in…', how);
     const meta = P.lastMeta, how = meta ? (MEDIA ? 'from the broadcast' : meta.cached ? 'last clip from cache' : `last clip written in ${(meta.ms / 1000).toFixed(1)} s`) : '';
+    if (S.mode !== 'live' && MEDIA && P.stalled) return setBuf('wait', S.audio.length < S.clips.length && P.next >= S.audio.length ? 'writing the next clip…' : 'tuning in…', how);
     if (S.mode === 'live') return P.current() ? setBuf('', 'live', how) : setBuf('wait', 'tuning in…', 'waiting for the next interval');
     if (P.stalled) return setBuf('wait', 'writing the next clip…', how);
     const n = P.ahead(); setBuf('', `${n} clip${n === 1 ? '' : 's'} queued`, how);
@@ -832,9 +832,10 @@
     $('#livePill').hidden = !live; $('#dateField')?.classList.toggle('is-live', live);
     $('#spoil').disabled = live; if (live) { S.spoilers = false; $('#spoil').checked = false; }
     [...$('#speedSeg').children].forEach(b => b.disabled = live);
+    $('#speedBox').hidden = live; $('#spoilSwitch').hidden = live;      // live has one speed and no future to show
   }
   seg('#modeSeg', v => { if (v === S.mode) return; if (v === 'live' && ((st().kind !== 'crypto' && !(API && CFG.stations[S.sym])) || (MEDIA && !API && CFG.live.length && !CFG.live.includes(S.sym)))) S.sym = (MEDIA && !API && CFG.live[0]) || 'BTC'; setModeUI(v); load(); });
-  seg('#srcSeg', v => { $('#srcAi').hidden = v !== 'ai'; $('#srcArtists').hidden = v !== 'artists'; });
+  // seg('#srcSeg', v => { $('#srcAi').hidden = v !== 'ai'; $('#srcArtists').hidden = v !== 'artists'; });
   seg('#speedSeg', v => { if (+v === S.speed) return; S.speed = +v; load(S.t); });
 
   $('#spoil').onchange = e => { S.spoilers = e.target.checked; S.snap = true; };
