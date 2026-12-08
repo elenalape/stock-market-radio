@@ -3,10 +3,10 @@
 **Radio that plays the market.** Tune to a ticker and hear it: rallies soar, sell-offs pound, quiet
 stretches drift. Live at **[stonksfm.com](https://stonksfm.com)**.
 
-- **Live** stations for Bitcoin, Ethereum and Solana around the clock, and for SPY, QQQ, NVDA and TSLA
-  while the US market is open. The music runs about 20 seconds behind the tape.
+- **Live** stations for Bitcoin, Ethereum and Solana around the clock, and for QQQ, SPY, NVDA, TSLA, AAPL, META, AMD,
+  PLTR and GME while the US market is open. The music runs about 20 seconds behind the tape.
 - **Replays** of days worth hearing, such as the FTX collapse, at up to 60 times real speed.
-- Every station has an address: `/` is live Bitcoin, `/live/eth` is a live station, and
+- Every station has an address: `/` is the front door (live QQQ while the US market is open, live Bitcoin otherwise), `/live/eth` is a live station, and
   `/replay/btc/2022-11-08` is a replayed day.
 
 All of the music is generated with [Stable Audio 3](https://github.com/Stability-AI/stable-audio-3).

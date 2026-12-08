@@ -30,6 +30,11 @@ STATIONS = {
     "QQQ":  {"name": "Nasdaq 100", "kind": "stock", "freq": "101.7", "bpm": 112, "flavor": "Electro funk", "genre": "Genre: Funk, Genre: Electro"},
     "NVDA": {"name": "Nvidia",     "kind": "stock", "freq": "105.1", "bpm": 128, "flavor": "Trance",       "genre": "Genre: Trance, Genre: Progressive House"},
     "TSLA": {"name": "Tesla",      "kind": "stock", "freq": "107.9", "bpm": 168, "flavor": "Drum & bass",  "genre": "Genre: Drum and Bass"},
+    "AAPL": {"name": "Apple",      "kind": "stock", "freq": "89.7",  "bpm": 116, "flavor": "Nu-disco",     "genre": "Genre: Nu-Disco, Genre: Disco House"},
+    "META": {"name": "Meta",       "kind": "stock", "freq": "92.9",  "bpm": 150, "flavor": "Future bass",  "genre": "Genre: Future Bass, Genre: Electronic"},
+    "AMD":  {"name": "AMD",        "kind": "stock", "freq": "96.1",  "bpm": 140, "flavor": "Electronic rock", "genre": "Genre: Electronic Rock, Genre: Synth Rock"},
+    "PLTR": {"name": "Palantir",   "kind": "stock", "freq": "99.5",  "bpm": 100, "flavor": "Cinematic",    "genre": "Genre: Cinematic, Genre: Orchestral, Genre: Film Score"},
+    "GME":  {"name": "GameStop",   "kind": "stock", "freq": "106.5", "bpm": 150, "flavor": "Chiptune",     "genre": "Genre: Chiptune, Genre: 8-bit"},
 }
 
 

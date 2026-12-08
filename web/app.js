@@ -512,8 +512,28 @@
   }
 
   // ---- the address bar names what is tuned in:  /  (live BTC)  ·  /live/eth  ·  /replay/btc/2022-11-08[?speed=10]
+  // Whether the US market is open decides the dial's order and the front door. Read once at start-up from the
+  // market feed's clock; if that doesn't answer, from the time in New York (which doesn't know about holidays).
+  // ?market=open|closed overrides it, for looking at either state.
+  const qMarket = new URLSearchParams(location.search).get('market');
+  let MARKET = null;
+  const clockOpen = () => {
+    const p = new Intl.DateTimeFormat('en-US', { timeZone: 'America/New_York', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date());
+    const g = t => p.find(x => x.type === t).value, m = +g('hour') * 60 + +g('minute');
+    return !['Sat', 'Sun'].includes(g('weekday')) && m >= 570 && m < 960;
+  };
+  const marketOpen = () => qMarket ? qMarket === 'open' : !!MARKET;
+  const home = () => marketOpen() ? 'QQQ' : 'BTC';      // the front door: the index while it trades, Bitcoin otherwise
+  // Market open: the two indices, Bitcoin, the other stocks, Ethereum. Closed: coins first, since only they are on air.
+  // Solana is on the dial only while the market is closed (or when the address asks for it).
+  function dialOrder() {
+    const all = Object.keys(CFG.stations), coin = t => CFG.stations[t].kind === 'crypto', named = (readRoute() || {}).sym;
+    const stocks = ['QQQ', 'SPY', ...all.filter(t => !coin(t) && t !== 'QQQ' && t !== 'SPY')].filter(t => all.includes(t));
+    if (!marketOpen()) return [...all.filter(coin), ...stocks];
+    return [...stocks.slice(0, 2), 'BTC', ...stocks.slice(2), ...all.filter(t => coin(t) && t !== 'BTC' && (t !== 'SOL' || named === 'SOL'))];
+  }
   let navMode = 'replace';                             // the first load and back/forward replace the entry; tuning adds one
-  const pathOf = () => S.mode === 'live' ? (S.sym === 'BTC' ? '/' : `/live/${S.sym.toLowerCase()}`) : `/replay/${S.sym.toLowerCase()}/${S.date}`;
+  const pathOf = () => S.mode === 'live' ? (S.sym === home() ? '/' : `/live/${S.sym.toLowerCase()}`) : `/replay/${S.sym.toLowerCase()}/${S.date}`;
   // The tab title follows the tuning too. Same wording as the link previews the Worker writes (worker/previews.js).
   const DAY3 = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], MONTH = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
   function pageTitle() {
@@ -541,7 +561,7 @@
     return null;
   }
   function applyRoute() {                              // anything that is not a station address is the front door: live Bitcoin
-    const r = readRoute() || { mode: 'live', sym: 'BTC' };
+    const r = readRoute() || { mode: 'live', sym: home() };
     const sp = +new URLSearchParams(location.search).get('speed') || 30;
     if (CFG.speeds.includes(sp) && sp !== S.speed) { S.speed = sp; segOn('#speedSeg', sp); }
     setModeUI(r.mode); navMode = 'replace';
@@ -770,13 +790,25 @@
   };
 
   function buildDial() {
-    const keys = Object.keys(CFG.stations);
+    const keys = dialOrder(), slots = keys.length + 1;      // the last slot asks for a station that isn't there yet
+    el.dial.style.minWidth = slots * 112 + 'px';
     keys.forEach((t, i) => {
-      const s = CFG.stations[t]; s.pos = 7 + i * (86 / (keys.length - 1));
+      const s = CFG.stations[t]; s.pos = (i + .5) / slots * 100;
+      s.freq = (88.1 + Math.round(i * 19.8 / (keys.length - 1) / .2) * .2).toFixed(1);      // frequencies are decoration: they follow the dial's order
       const b = document.createElement('button'); b.className = 'st'; b.style.left = s.pos + '%'; b.dataset.t = t;
       b.innerHTML = `<span class="f">${s.freq}</span><span class="t">${t}</span><span class="n">${s.name}${s.kind === 'crypto' ? '<i>24/7</i>' : ''}</span>`;
       b.onclick = () => tune({ sym: t, live: true }); el.dial.appendChild(b);      // the dial is the live radio: a station click leaves any replay
     });
+    const rq = document.createElement('a'); rq.className = 'st ask'; rq.style.left = (slots - .5) / slots * 100 + '%';
+    rq.href = 'https://github.com/elenalape/stock-market-radio/issues/new?title=' + encodeURIComponent('Station request: '); rq.target = '_blank'; rq.rel = 'noopener';
+    rq.innerHTML = '<span class="f">+</span><span class="t">Another?</span><span class="n">Request on GitHub</span>';
+    el.dial.appendChild(rq);
+    const sc = $('#dialScroll'), edge = () => {
+      $('#dialL').hidden = sc.scrollLeft < 4; $('#dialR').hidden = sc.scrollLeft > sc.scrollWidth - sc.clientWidth - 4;
+    };
+    $('#dialL').onclick = () => sc.scrollTo({ left: 0, behavior: 'smooth' });
+    $('#dialR').onclick = () => sc.scrollTo({ left: sc.scrollWidth, behavior: 'smooth' });
+    sc.addEventListener('scroll', edge, { passive: true }); addEventListener('resize', edge); edge();
     const c = document.createElement('button'); c.className = 'st'; c.id = 'customSt'; c.hidden = true; el.dial.appendChild(c);
     for (const id of FEATURED) {                       // the other storied sessions still exist; they are just not on the front page
       const ses = CFG.sessions.find(x => x.t + '|' + x.date === id);
@@ -808,6 +840,8 @@
     if (s.custom) { s.pos = 15 + hash(S.sym) % 70; cs.hidden = false; cs.style.left = s.pos + '%'; cs.dataset.t = S.sym; cs.classList.add('on'); cs.innerHTML = `<span class="f">${s.freq}</span><span class="t">${S.sym}</span><span class="n">your station</span>`; }
     else cs.hidden = true;
     el.needle.style.left = s.pos + '%';
+    const sc = $('#dialScroll'), x = s.pos / 100 * el.dial.offsetWidth;        // keep the tuned station in view
+    if (x < sc.scrollLeft + 70 || x > sc.scrollLeft + sc.clientWidth - 70) sc.scrollTo({ left: x - sc.clientWidth / 2, behavior: 'smooth' });
     document.querySelectorAll('.chip').forEach(b => b.classList.toggle('on', !live && b.dataset.id === S.sym + S.date));
     if (el.date) { el.date.value = live ? utcDay() : S.date; el.date.max = utcDay(); }
     $('#sym').textContent = S.sym; $('#symName').textContent = s.name;
@@ -1005,6 +1039,10 @@
       fetch('/cdn-cgi/trace').then(r => r.ok ? r.text() : '').then(t => { const m = /^ts=([\d.]+)/m.exec(t); if (m && !ASOF) S.offset = m[1] * 1000 - Date.now(); }).catch(() => {});
       if (ASOF) S.offset = ASOF - Date.now();
     }
+    if (!qMarket) MARKET = await Promise.race([
+      fetch(`/api/market?symbol=QQQ${ASOF ? '&asof=' + ASOF : ''}`).then(r => r.ok ? r.json() : null).then(d => d ? !!d.open : null).catch(() => null),
+      sleep(1500).then(() => null)]);
+    if (MARKET === null) MARKET = clockOpen();
     buildDial(); renderStatic();
     window.radio = { S, P, LB };                 // handy in the console when tuning the mix
     requestAnimationFrame(loop);
