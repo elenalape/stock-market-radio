@@ -89,7 +89,7 @@
       if (key !== this.bkey) { this.bkey = key; this.ids.clear(); this.bufs.clear(); this.lastMeta = null; }
       this.reset(); const gen = this.gen;
       if (S.mode === 'live') (LB.idx && LB.sym === S.sym ? this.pumpLib(gen) : this.pumpLive(gen));
-      else { this.hold = S.t * 60 / S.speed; this.next = Math.floor(this.hold / CFG.clipSeconds); this.pump(gen); }
+      else { this.hold = S.t * 60 / S.speed; this.next = Math.floor(this.hold / CFG.clipSeconds); (S.lib ? this.pumpRep(gen) : this.pump(gen)); }
     },
 
     async get(i) {
@@ -156,6 +156,39 @@
         if (this.stalled) { this.origin = this.ac.currentTime + .08 - this.hold; this.stalled = false; }
         this.schedule(c, this.origin + i * L);
         this.next = i + 1; this.trim(i);
+      }
+    },
+
+    // Replay from the library: a day that was never rendered as its own piece plays from the station's mood pieces.
+    // A clip is two library segments; the first clip of a new mood is the bridge into it, where the library has one,
+    // and otherwise the new mood fades in over the old one's ride-out.
+    async pumpRep(gen) {
+      const X = LB.idx, h = X.seconds, L = CFG.clipSeconds, sym = S.sym, num = x => String(x).padStart(3, '0');
+      const dir = m => X.moods[m].dir || m;
+      let s = 2 * Math.floor(this.hold / L), tail = '';
+      while (gen === this.gen) {
+        const i = s >> 1;
+        if (i >= S.clips.length) return;
+        if (!this.stalled && s * h - this.pos() > 2.2 * L) { await sleep(300); continue; }
+        const mood = S.clips[i], from = i ? S.clips[i - 1] : mood, n = X.moods[mood].count, j = s % n;
+        let c = null, slots = 1;
+        try {
+          if (s % 2 === 0 && j % 2 === 0 && from !== mood && X.bridges) {
+            const b = await libSeg(sym, `${sym}/bridge/${dir(from)}-${dir(mood)}/${num(j)}`, mood, X.bridges).catch(() => null);
+            if (b) { c = { ...b, meta: { ...b.meta, join: tail === `${from}@${j || n}`, mode: 'bridge' } }; slots = 2; }
+          }
+          if (!c) {
+            const seg = await libSeg(sym, `${sym}/${dir(mood)}/${num(j)}`, mood), join = j !== 0 && tail === `${mood}@${j}`;
+            c = { ...seg, meta: { ...seg.meta, join, mode: join ? 'continue' : 'cut' } };
+          }
+        } catch (e) { if (gen !== this.gen) return; await sleep(800); continue; }
+        if (gen !== this.gen) return;
+        if (this.stalled) { this.origin = this.ac.currentTime + .08 - this.hold; this.stalled = false; }
+        this.lastMeta = c.meta;
+        this.schedule(c, this.origin + s * h);
+        s += slots; tail = `${mood}@${j + slots}`; this.next = s / 2;
+        const m2 = S.clips[s >> 1];
+        if (m2) libSeg(sym, `${sym}/${dir(m2)}/${num(s % X.moods[m2].count)}`, m2).catch(() => {});      // have the likely next one ready
       }
     },
 
@@ -543,6 +576,9 @@
         const d = await r.json();
         if (tok !== S.tok) return;
         S.audio = d.audio || [];
+        // A day without a piece of its own plays from the station's library: nothing is written for it
+        S.lib = !!MEDIA && !d.complete && !!(await libIndex());
+        if (tok !== S.tok) return;
         S.k = d.candles.map(toK); S.N = S.k.length; S.stats = d.stats; S.clips = d.clips; S.per = d.clipMinutes;
         S.tracks = [];
         d.clips.forEach((m, i) => { const last = S.tracks[S.tracks.length - 1], e = Math.min((i + 1) * S.per, S.N); if (last && last.mood === m) last.e = e; else S.tracks.push({ s: i * S.per, e, mood: m }); });
@@ -858,7 +894,7 @@
     $('#dl').disabled = !(S.playing && !S.error && P.current());
     if (S.error || !S.playing) return setBuf('off', S.error ? 'off air' : 'paused');
     const meta = P.lastMeta, how = meta ? (MEDIA ? 'from the broadcast' : meta.cached ? 'last clip from cache' : `last clip written in ${(meta.ms / 1000).toFixed(1)} s`) : '';
-    if (S.mode !== 'live' && MEDIA && P.stalled) return setBuf('wait', S.audio.length < S.clips.length && P.next >= S.audio.length ? 'writing the next clip…' : 'tuning in…', how);
+    if (S.mode !== 'live' && MEDIA && P.stalled) return setBuf('wait', !S.lib && S.audio.length < S.clips.length && P.next >= S.audio.length ? 'writing the next clip…' : 'tuning in…', how);
     if (S.mode === 'live') return P.current() ? setBuf('', 'live', how) : setBuf('wait', 'tuning in…', 'waiting for the next interval');
     if (P.stalled) return setBuf('wait', 'writing the next clip…', how);
     const n = P.ahead(); setBuf('', `${n} clip${n === 1 ? '' : 's'} queued`, how);
