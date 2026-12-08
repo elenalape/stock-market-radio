@@ -17,6 +17,7 @@
   const addDays = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
   const weekday = d => new Date(d + 'T12:00:00Z').getUTCDay();
   const isWeekend = d => weekday(d) === 0 || weekday(d) === 6;
+  const niceDay = d => new Date(d + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
   const lastWeekday = d => { while (isWeekend(d)) d = addDays(d, -1); return d; };
 
   // Where the broadcast comes from. Empty: the local server renders on demand (development).
@@ -575,7 +576,7 @@
     syncUrl();
     const tok = ++S.tok;
     P.reset(); clearInterval(liveTimer);
-    S.error = null; S.loading = true; S.k = []; S.N = 0; S.liveTracks = []; S.lastKey = ''; S.extra = 0; LV.clips.clear(); LV.beat = 0; LV.fresh = null;
+    S.error = null; S.retry = false; S.loading = true; S.k = []; S.N = 0; S.liveTracks = []; S.lastKey = ''; S.extra = 0; LV.clips.clear(); LV.beat = 0; LV.fresh = null;
     fmt = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: st().kind === 'crypto' ? 'UTC' : 'America/New_York' });
     renderStatic();
     try {
@@ -589,8 +590,9 @@
           if (ses && !API && !ses.speeds.includes(S.speed)) { S.speed = ses.speeds[0]; segOn('#speedSeg', S.speed); }
           S.base = `replay/${S.sym}_${S.date}_${S.speed}x`;
           const stored = ses && ses.speeds.includes(S.speed);
-          r = await fetch(stored ? `${MEDIA}/${S.base}/session.json` : `/api/session?${sesQ()}`, stored ? {} : { cache: 'no-store' });
-          if (!r.ok) throw new Error(stored ? 'That session could not be loaded.' : (await r.json().catch(() => ({}))).detail || 'The transmitter is not answering.');
+          const lost = () => { const e = new Error(`Couldn't load ${S.sym} on ${niceDay(S.date)}: the day's prices didn't arrive. Try again, or pick another day.`); e.retry = true; return e; };
+          r = await fetch(stored ? `${MEDIA}/${S.base}/session.json` : `/api/session?${sesQ()}`, { signal: AbortSignal.timeout(12000), ...(stored ? {} : { cache: 'no-store' }) }).catch(() => { throw lost(); });
+          if (!r.ok) { const why = stored ? '' : (await r.json().catch(() => ({}))).detail; if (why) throw new Error(why); throw lost(); }      // the server's own reason (a day still trading, a holiday) beats ours
         } else {
           r = await fetch(`/api/session?symbol=${S.sym}&date=${S.date}&speed=${S.speed}`);
           if (!r.ok) throw new Error((await r.json()).detail || 'No data for that session');
@@ -606,7 +608,7 @@
         d.clips.forEach((m, i) => { const last = S.tracks[S.tracks.length - 1], e = Math.min((i + 1) * S.per, S.N); if (last && last.mood === m) last.e = e; else S.tracks.push({ s: i * S.per, e, mood: m }); });
         S.t = clamp(keepT || 0, 0, S.N - .01);
       }
-    } catch (e) { if (tok !== S.tok) return; S.error = e.message; S.playing = false; }
+    } catch (e) { if (tok !== S.tok) return; S.error = e.message; S.retry = !!e.retry; S.playing = false; }
     if (tok !== S.tok) return;
     S.loading = false; S.snap = true; S.lastKey = '';
     renderStatic();
@@ -844,14 +846,20 @@
     if (x < sc.scrollLeft + 70 || x > sc.scrollLeft + sc.clientWidth - 70) sc.scrollTo({ left: x - sc.clientWidth / 2, behavior: 'smooth' });
     document.querySelectorAll('.chip').forEach(b => b.classList.toggle('on', !live && b.dataset.id === S.sym + S.date));
     if (el.date) { el.date.value = live ? utcDay() : S.date; el.date.max = utcDay(); }
+    $('#goLive').classList.toggle('on', live); $('#dateBtn').classList.toggle('on', !live);
+    $('#goLiveTxt').textContent = live ? 'Live' : 'Switch to live';
+    $('#dateTxt').textContent = live ? 'Replay a day' : niceDay(S.date);
     $('#sym').textContent = S.sym; $('#symName').textContent = s.name;
     $('#stationLine').textContent = `${S.sym} ${s.freq} · ${s.flavor}`;
     $('#tz').textContent = crypto ? 'UTC' : 'ET';
-    $('#closed').hidden = !S.error;
+    const waiting = S.loading && !S.error && !live;      // a replay being fetched: say so instead of showing an empty chart
+    $('#closed').hidden = !S.error && !waiting; $('#closed').classList.toggle('wait', waiting);
+    $('#closedTitle').textContent = waiting ? 'Tuning in…' : 'Dead air.'; $('#retryBtn').hidden = !(S.error && S.retry);
+    if (waiting) $('#closedMsg').textContent = `Fetching ${S.sym} on ${niceDay(S.date)}.`;
     if (S.error) { $('#closedMsg').textContent = S.error; $('#moodName').textContent = 'Off air'; $('#moodSince').textContent = 'Nothing to play for this session.'; $('#px').textContent = '—'; $('#chg').textContent = ''; $('#ohlc').innerHTML = ''; }
     else if (S.loading) { $('#moodName').textContent = 'Tuning…'; $('#moodSince').textContent = 'Fetching the tape.'; }
     else if (live && !S.N) { $('#moodName').textContent = 'Warming up…'; $('#moodSince').textContent = 'The transmitter is starting. Music follows in under a minute.'; }
-    $('#closedBtn').hidden = live || (MEDIA && !API);
+    $('#closedBtn').hidden = live || !S.error || (MEDIA && !API);
     const ses = MEDIA && archived(S.sym, S.date);
     [...$('#speedSeg').children].forEach(b => b.disabled = live || (MEDIA && !API && !(ses && ses.speeds.includes(+b.dataset.v))));
     el.scrub.max = Math.max(1, S.N); el.scrub.disabled = live || !S.N;
@@ -942,13 +950,16 @@
 
   function setModeUI(mode) {
     S.mode = mode; const live = mode === 'live';
-    segOn('#modeSeg', mode);
     $('#livePill').hidden = !live; $('#dateField')?.classList.toggle('is-live', live);
     $('#spoil').disabled = live; if (live) { S.spoilers = false; $('#spoil').checked = false; }
     [...$('#speedSeg').children].forEach(b => b.disabled = live);
     $('#speedBox').hidden = live; $('#spoilSwitch').hidden = live;      // live has one speed and no future to show
   }
-  seg('#modeSeg', v => { if (v === S.mode) return; if (v === 'live' && ((st().kind !== 'crypto' && !(API && CFG.stations[S.sym])) || (MEDIA && !API && CFG.live.length && !CFG.live.includes(S.sym)))) S.sym = (MEDIA && !API && CFG.live[0]) || 'BTC'; setModeUI(v); load(); });
+  $('#goLive').onclick = () => {
+    if (S.mode === 'live') return;
+    if ((st().kind !== 'crypto' && !(API && CFG.stations[S.sym])) || (MEDIA && !API && CFG.live.length && !CFG.live.includes(S.sym))) S.sym = (MEDIA && !API && CFG.live[0]) || 'BTC';
+    setModeUI('live'); load();
+  };
   // seg('#srcSeg', v => { $('#srcAi').hidden = v !== 'ai'; $('#srcArtists').hidden = v !== 'artists'; });
   // Save the clip on air as a WAV: just its main part, so it is exactly as long as its bars and drops into a project.
   function clipWav(buffer, from, seconds) {
@@ -1001,6 +1012,35 @@
   day.addEventListener('pointerup', () => day.onpointermove = null);
 
   // el.date.onchange = () => { if (el.date.value) tune({ date: el.date.value }); };
+  // The calendar. Days that have not finished (and weekends, on a stock station) cannot be picked; storied days carry a dot.
+  const cal = $('#cal'); let calMonth = '';
+  const CHEV = d => `<svg viewBox="0 0 8 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
+  function drawCal() {
+    const last = utcDay(-1), [y, m] = calMonth.split('-').map(Number), first = new Date(Date.UTC(y, m - 1, 1)), days = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const stock = st().kind !== 'crypto', sel = S.mode === 'live' ? '' : S.date, pad = n => String(n).padStart(2, '0'), story = d => CFG.sessions.some(x => x.t === S.sym && x.date === d && (!MEDIA || x.speeds));
+    let h = `<div class="cal-head"><button data-m="-1" aria-label="Previous month">${CHEV('M6 1 1.5 6 6 11')}</button><b>${first.toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })}</b><button data-m="1" aria-label="Next month" ${calMonth >= last.slice(0, 7) ? 'disabled' : ''}>${CHEV('M2 1 6.5 6 2 11')}</button></div><div class="cal-grid">`;
+    h += ['M', 'T', 'W', 'T', 'F', 'S', 'S'].map(d => `<span>${d}</span>`).join('') + '<i></i>'.repeat((first.getUTCDay() + 6) % 7);
+    let dots = 0;
+    for (let d = 1; d <= days; d++) {
+      const iso = `${y}-${pad(m)}-${pad(d)}`, off = iso > last || (stock && isWeekend(iso)), dot = story(iso); dots += dot;
+      h += `<button data-d="${iso}" class="${iso === sel ? 'sel' : ''}${dot ? ' story' : ''}" ${off ? 'disabled' : ''}>${d}</button>`;
+    }
+    cal.innerHTML = h + `</div>${dots ? '<div class="cal-foot"><i></i>a storied day</div>' : ''}`;
+  }
+  const closeCal = () => { cal.hidden = true; $('#dateBtn').setAttribute('aria-expanded', 'false'); };
+  $('#dateBtn').onclick = e => {
+    e.stopPropagation();
+    if (!cal.hidden) return closeCal();
+    calMonth = (S.mode === 'live' ? utcDay(-1) : S.date).slice(0, 7); drawCal(); cal.hidden = false; $('#dateBtn').setAttribute('aria-expanded', 'true');
+  };
+  cal.onclick = e => {
+    e.stopPropagation();
+    const b = e.target.closest('button'); if (!b || b.disabled) return;
+    if (b.dataset.m) { const [y, m] = calMonth.split('-').map(Number); calMonth = new Date(Date.UTC(y, m - 1 + +b.dataset.m, 1)).toISOString().slice(0, 7); return drawCal(); }
+    closeCal(); tune({ date: b.dataset.d, replay: true });
+  };
+  addEventListener('click', closeCal); addEventListener('keydown', e => { if (e.key === 'Escape') closeCal(); });
+  $('#retryBtn').onclick = () => load();
   const step = dir => { let d = addDays(S.date, dir); if (st().kind !== 'crypto') while (isWeekend(d)) d = addDays(d, dir); if (d > utcDay()) return; tune({ date: d }); };
   // $('#prevDay').onclick = () => step(-1); $('#nextDay').onclick = () => step(1);
   $('#closedBtn').onclick = () => step(-1);
