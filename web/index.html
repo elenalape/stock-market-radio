@@ -113,6 +113,28 @@
   .date button { color: var(--muted); padding: 4px 3px; font-size: 13px; }
   .date button:hover { color: var(--text); }
   .date.is-live input, .date.is-live button { opacity: .35; pointer-events: none; }
+  /* live is the default; the other button opens a calendar, then shows the day being replayed */
+  .when { position: relative; }
+  .when svg { width: 13px; height: 13px; }
+  .when #dateBtn.on { color: var(--amber); }
+  .cal { position: absolute; top: calc(100% + 8px); right: 0; z-index: 30; width: 252px; padding: 12px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 18px 50px rgba(0,0,0,.55); }
+  .cal[hidden] { display: none; }
+  .cal-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .cal-head b { font-weight: 600; font-size: 13px; }
+  .cal-head button { width: 26px; height: 26px; padding: 0; border-radius: 6px; color: var(--muted); display: grid; place-items: center; }
+  .cal-head button:hover:not(:disabled) { background: var(--panel-2); color: var(--text); }
+  .cal-head button:disabled { opacity: .25; cursor: default; }
+  .cal-head svg { width: 7px; height: 11px; }
+  .cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+  .cal-grid span { font-size: 10px; color: var(--dim); text-align: center; padding: 2px 0 4px; }
+  .cal-grid button { position: relative; height: 30px; padding: 0; min-width: 0; border-radius: 7px; font-family: var(--mono); font-size: 12px; color: var(--text); }
+  .cal-grid button:hover:not(:disabled) { background: var(--panel-2); }
+  .cal-grid button:disabled { color: var(--dim); opacity: .4; cursor: default; }
+  .cal-grid button.sel { background: var(--amber); color: #17130f; font-weight: 700; }
+  .cal-grid button.story::after { content: ""; position: absolute; left: 50%; bottom: 3px; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--amber); }
+  .cal-grid button.sel.story::after { background: #17130f; }
+  .cal-foot { margin-top: 8px; font-size: 11px; color: var(--dim); display: flex; align-items: center; gap: 6px; }
+  .cal-foot i { width: 4px; height: 4px; border-radius: 50%; background: var(--amber); }
   .chips { display: flex; gap: 7px; align-items: center; flex-wrap: wrap; }
   .chips-label { font-size: 11px; text-transform: uppercase; letter-spacing: .1em; color: var(--dim); margin-right: 2px; }
   .chip { border: 1px solid var(--line); border-radius: 99px; padding: 6px 11px; font-size: 12px; color: var(--muted); background: var(--panel); white-space: nowrap; }
@@ -150,6 +172,9 @@
   #tape { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
   .closed { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; background: var(--panel); text-align: center; padding: 20px; }
   .closed[hidden] { display: none; }
+  .closed.wait { animation: wait-in .25s .6s both; }      /* a quick load never shows it */
+  @keyframes wait-in { from { opacity: 0; } }
+  .closed button[hidden] { display: none; }
   .closed h3 { margin: 0; font-family: var(--serif); font-style: italic; font-weight: 400; font-size: 30px; }
   .closed p { margin: 0; color: var(--muted); font-size: 13px; max-width: 360px; line-height: 1.5; }
   .closed button { margin-top: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; font-size: 13px; background: var(--panel-2); }
@@ -274,9 +299,10 @@
     <!-- model badge, hidden for now
     <span class="badge" id="modelBadge">Stable Audio 3 · local</span>
     -->
-    <div class="seg" id="modeSeg" role="group" aria-label="Mode">
-      <button data-v="replay" class="on">Replay a day</button>
-      <button data-v="live"><i class="live-dot"></i>Live</button>
+    <div class="seg when" role="group" aria-label="When to listen">
+      <button id="dateBtn" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><rect x="2" y="3" width="12" height="11" rx="2"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3"/></svg><span id="dateTxt">Replay a day</span></button>
+      <button id="goLive" class="on"><i class="live-dot"></i><span id="goLiveTxt">Live</span></button>
+      <div class="cal" id="cal" role="dialog" aria-label="Choose a day to replay" hidden></div>
     </div>
   </header>
 
@@ -321,8 +347,9 @@
       <div class="tape-wrap">
         <canvas id="tape"></canvas>
         <div class="closed" id="closed" hidden>
-          <h3>Dead air.</h3>
+          <h3 id="closedTitle">Dead air.</h3>
           <p id="closedMsg"></p>
+          <button id="retryBtn" hidden>Try again</button>
           <button id="closedBtn">Go back a day</button>
         </div>
       </div>
