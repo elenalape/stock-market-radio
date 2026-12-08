@@ -121,8 +121,8 @@
   .sym small { font-size: inherit; }
 
   .now { min-width: 0; border-left: 1px solid var(--line); padding-left: 24px; }
-  .np { display: flex; align-items: baseline; gap: 10px; white-space: nowrap; }
-  .np h2 { margin: 0; font-size: 27px; line-height: 1.1; font-weight: 700; letter-spacing: .01em; text-transform: uppercase; color: var(--mood); transition: color .5s; overflow: hidden; text-overflow: ellipsis; }
+  .np { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; white-space: nowrap; }
+  .np h2 { margin: 0; font-size: 27px; line-height: 1.1; font-weight: 700; letter-spacing: .01em; text-transform: uppercase; color: var(--mood); transition: color .5s; }
   .paused .np h2 { color: var(--muted); }
   #nowBpm { font-family: var(--mono); font-size: 19px; color: var(--text); font-variant-numeric: tabular-nums; flex: none; }
   #nowBpm:not(:empty)::before { content: "·"; color: var(--dim); margin-right: 10px; }
