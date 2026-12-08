@@ -7,7 +7,9 @@ const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const MOVES = "Rallies soar, sell-offs pound, quiet stretches drift.";
 
-// Returns { title, description, url }, or null when the address should keep the page's generic tags:
+// Each address also gets a picture, drawn ahead of time by scripts/share-images.py into web/og/: one per station for
+// live, one per storied session, and one per station for every other day (a picture can't be drawn per date ahead of time).
+// Returns { title, description, url, image, alt }, or null when the address should keep the page's generic tags:
 // the front door, unknown stations, dates that don't exist or haven't happened, weekends on stock stations.
 export function previewFor(pathname, data, today) {
   const m = pathname.match(/^\/(live|replay)\/([A-Za-z]{1,6})(?:\/(\d{4})-(\d{2})-(\d{2}))?\/?$/);
@@ -17,6 +19,8 @@ export function previewFor(pathname, data, today) {
   const flavor = st.flavor[0].toLowerCase() + st.flavor.slice(1);          // "Jazz & soul" -> "jazz & soul"; "UK garage" stays
 
   if (kind === "live") return {
+    image: `${SITE}/og/live-${sym.toLowerCase()}.png`,
+    alt: `Stonks FM tuned to ${sym}: ${st.name} radio, live, with a radio dial above a price chart split into moods`,
     url: `${SITE}/live/${sym.toLowerCase()}`,
     title: `${sym} · Live · Stonks FM`,
     description: st.kind === "crypto"
@@ -31,6 +35,8 @@ export function previewFor(pathname, data, today) {
   const day = `${+d} ${MONTHS[+mo - 1]} ${y}`, ses = data.sessions.find(s => s.t === sym && s.date === date);
   const what = `${st.name}'s ${day} as music`, how = `A replay of the day's price in ${keepCaps(st.flavor, flavor)}. ${MOVES}`;
   return {
+    image: `${SITE}/og/replay-${sym.toLowerCase()}${ses ? `-${date}` : ""}.png`,
+    alt: ses ? `Stonks FM replay of ${sym}, ${ses.label}: a price chart of the day split into moods` : `Stonks FM replay of ${sym}: a day's price chart split into moods`,
     url: `${SITE}/replay/${sym.toLowerCase()}/${date}`,
     title: `${sym}${ses ? ` · ${ses.label}` : " replay"} · ${DAYS[wd]} ${day} · Stonks FM`,
     description: ses ? `${ses.label}: hear ${what}. ${how}` : `Hear ${what}. ${how}`,

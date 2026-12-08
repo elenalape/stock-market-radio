@@ -1020,6 +1020,20 @@
     for (let i = 0, o = 44; i < n; i++) for (let c = 0; c < ch; c++, o += 2) out.setInt16(o, Math.round(clamp(data[c][a + i], -1, 1) * 32767), true);
     return new Blob([out], { type: 'audio/wav' });
   }
+  // Sharing: always the station's own address (never the bare front door), so the link's preview names it.
+  const shareUrl = () => 'https://stonksfm.com' + (S.mode === 'live' ? `/live/${S.sym.toLowerCase()}` : `/replay/${S.sym.toLowerCase()}/${S.date}`);
+  const shareText = () => {
+    const m = nowMood(), name = st().name;
+    if (S.mode === 'live') return `Listening to ${name} on Stonks FM${m && S.playing ? `. It's a ${CFG.moods[m].name.toLowerCase()} right now` : ''} 🔊`;
+    const d = new Date(S.date + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+    return `${name} on ${d}, as music 🔊`;
+  };
+  $('#shareX').onclick = e => { e.currentTarget.href = `https://twitter.com/intent/tweet?text=${encodeURIComponent(shareText())}&url=${encodeURIComponent(shareUrl())}`; };
+  $('#shareCopy').onclick = async e => {
+    const b = e.currentTarget;
+    try { await navigator.clipboard.writeText(shareUrl()); } catch (err) { return; }
+    b.classList.add('done'); $('#shareCopyTxt').textContent = 'Copied'; setTimeout(() => { b.classList.remove('done'); $('#shareCopyTxt').textContent = 'Copy link'; }, 1600);
+  };
   $('#dl').onclick = () => {
     const cur = P.current(); if (!cur) return;
     const m = cur.meta, part = /\/bridge\//.test(m.id || '') ? `${m.id.split('/')[2]}-bridge` : m.mood;
