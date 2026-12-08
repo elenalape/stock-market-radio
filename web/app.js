@@ -495,6 +495,7 @@
     const u = new URL(location.href);
     u.pathname = pathOf();
     if (S.mode === 'replay' && S.speed !== 30) u.searchParams.set('speed', S.speed); else u.searchParams.delete('speed');
+    if (S.mode === 'replay' && S.spoilers) u.searchParams.set('future', '1'); else u.searchParams.delete('future');
     const next = u.pathname + u.search;
     if (next !== location.pathname + location.search) history[navMode === 'push' ? 'pushState' : 'replaceState'](null, '', next);
     navMode = 'push';
@@ -511,6 +512,7 @@
     const sp = +new URLSearchParams(location.search).get('speed') || 30;
     if (CFG.speeds.includes(sp) && sp !== S.speed) { S.speed = sp; segOn('#speedSeg', sp); }
     setModeUI(r.mode); navMode = 'replace';
+    if (r.mode === 'replay') { S.spoilers = new URLSearchParams(location.search).get('future') === '1'; $('#spoil').checked = S.spoilers; S.snap = true; }   // a shared replay opens the way it was being watched
     tune({ sym: r.sym, date: r.date });
   }
   addEventListener('popstate', () => { if (CFG) applyRoute(); });
@@ -902,7 +904,7 @@
   };
   seg('#speedSeg', v => { if (+v === S.speed) return; S.speed = +v; load(S.t); });
 
-  $('#spoil').onchange = e => { S.spoilers = e.target.checked; S.snap = true; };
+  $('#spoil').onchange = e => { S.spoilers = e.target.checked; S.snap = true; navMode = 'replace'; syncUrl(); };
   $('#vol').oninput = e => { if (P.master) P.master.gain.value = +e.target.value; };
   el.play.onclick = () => {
     if (S.error) return;
