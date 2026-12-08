@@ -2,6 +2,8 @@
 // go to the transmitter, a Python service (server/station.py) running in a container that wakes on demand
 // and stops ten minutes after the last request.
 import { DurableObject } from "cloudflare:workers";
+import { previewFor } from "./previews.js";
+import PREVIEWS from "../dist/link-previews.json";      // built from server/mood.py by scripts/build-site.sh
 
 const PORT = 8080;
 const IDLE_MS = 10 * 60 * 1000;
@@ -135,9 +137,26 @@ async function market(request, env, ctx) {
   }
 }
 
+// A station or replay address is the same page as the front door, but a shared link to it should say what it is.
+// Crawlers that draw link previews don't run JavaScript, so the title and description are written into the HTML here.
+async function page(request, env, pathname) {
+  const res = await env.ASSETS.fetch(request);
+  const p = previewFor(pathname, PREVIEWS, new Date().toISOString().slice(0, 10));
+  if (!p || !(res.headers.get("content-type") || "").includes("text/html")) return res;
+  const content = v => ({ element(e) { e.setAttribute("content", v.replace(/&/g, "&amp;")); } });      // setAttribute escapes quotes but not "&" (S&P 500)
+  return new HTMLRewriter()
+    .on("title", { element(e) { e.setInnerContent(p.title); } })
+    .on('meta[property="og:title"], meta[name="twitter:title"]', content(p.title))
+    .on('meta[name="description"], meta[property="og:description"], meta[name="twitter:description"]', content(p.description))
+    .on('meta[property="og:url"]', content(p.url))
+    .on('link[rel="canonical"]', { element(e) { e.setAttribute("href", p.url); } })
+    .transform(res);
+}
+
 export default {
   async fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
+    if (pathname.startsWith("/live/") || pathname.startsWith("/replay/")) return page(request, env, pathname);
     if (pathname === "/api/market" && request.method === "GET") return market(request, env, ctx);
     if (pathname === "/api/config") return Response.json({ api: true }, { headers: { "cache-control": "no-store" } });
     if (pathname.startsWith("/api/")) {
