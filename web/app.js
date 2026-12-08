@@ -44,12 +44,12 @@
   const S = {
     sym: 'BTC', date: utcDay(-1), mode: 'replay', speed: 30, spoilers: false, playing: false,
     k: [], N: 0, stats: null, clips: [], audio: [], base: '', per: 1, tracks: [], liveTracks: [], t: 0,
-    error: null, loading: true, offset: 0, extra: 0, ylo: 0, yhi: 1, snap: true, lastKey: '', tok: 0,
+    error: null, loading: true, offset: 0, extra: 0, rw: 0, ylo: 0, yhi: 1, snap: true, lastKey: '', tok: 0,
   };
   const st = () => CFG.stations[S.sym] || { name: S.sym, kind: 'stock', freq: (88 + (hash(S.sym) % 200) / 10).toFixed(1), bpm: 118, flavor: 'Electronic', genre: 'Genre: Electronic', custom: true };
   const wallNow = () => (Date.now() + S.offset) / 1000;
   const liveL = () => S.liveL || CFG.liveClipSeconds || CFG.clipSeconds;      // live clips can be longer than replay clips
-  const lagSeconds = () => liveL() + CFG.liveDelay + S.extra;
+  const lagSeconds = () => liveL() + CFG.liveDelay + S.extra + S.rw;      // S.rw: seconds rewound behind live
   const archived = (sym, date) => CFG.sessions.find(x => x.t === sym && (!date || x.date === date) && (!MEDIA || x.speeds));
 
   let fmt = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'UTC' });
@@ -195,13 +195,13 @@
 
     async pumpLive(gen) {                               // live: interval k can only be scored once it has happened
       const L = liveL(), D = CFG.liveDelay, tok = S.tok;
-      const onAir = () => Math.floor((wallNow() - D - S.extra) / L) - 1;   // the interval whose music is playing right now
+      const onAir = () => Math.floor((wallNow() - D - S.extra - S.rw) / L) - 1;   // the interval whose music is playing right now
       let k = onAir();
       while (gen === this.gen) {
         const wait = (k + 1) * L + (MEDIA ? 1.5 : .3) - wallNow();
         if (wait > 0) { await sleep(Math.min(wait * 1000, 500)); continue; }
         if (MEDIA && !LV.clips.has(k)) {                               // not in the manifest yet: ask again, or move on if it never came
-          if (Math.max(-1, ...LV.clips.keys()) > k || wallNow() > (k + 4) * L + D + S.extra) { k = Math.max(k + 1, onAir()); continue; }
+          if (Math.max(-1, ...LV.clips.keys()) > k || wallNow() > (k + 4) * L + D + S.extra + S.rw) { k = Math.max(k + 1, onAir()); continue; }
           if (Date.now() - LV.at > 1200) await pollLive(tok).catch(() => {});
           if (gen !== this.gen) return;
           if (!LV.clips.has(k)) await sleep(600);
@@ -210,7 +210,7 @@
         let c;
         try { c = await this.get(k); } catch (e) {
           if (gen !== this.gen) return;
-          if (e.status === 410 || wallNow() > (k + 4) * L + D + S.extra) { k = onAir(); this.ids.clear(); } else await sleep(700);
+          if (e.status === 410 || wallNow() > (k + 4) * L + D + S.extra + S.rw) { k = onAir(); this.ids.clear(); } else await sleep(700);
           continue;
         }
         if (gen !== this.gen) return;
@@ -219,7 +219,7 @@
       }
     },
     air(k, c, L, D, slots = 1, mid = false) {           // put interval k's music on air at its wall-clock slot
-      let startAC = this.ac.currentTime + ((k + 1) * L + D + S.extra - wallNow());
+      let startAC = this.ac.currentTime + ((k + 1) * L + D + S.extra + S.rw - wallNow());
       if (this.last && this.lastK === k - 1 && Math.abs(this.last.endAC - startAC) < .75) startAC = this.last.endAC;   // butt consecutive clips exactly: the two clocks disagree by a few ms
       else if (!mid && this.last && startAC < this.ac.currentTime + .15 && S.extra < 150) {     // the clip came late: don't cut into it, let the broadcast run that much further behind
         const add = this.ac.currentTime + .4 - startAC; S.extra += add; startAC += add; renderStatic();
@@ -234,12 +234,13 @@
     // segment n seamlessly; when it changes, the new mood's music fades in over the old one's ride-out.
     async pumpLib(gen) {
       const X = LB.idx, L = X.seconds, D = CFG.liveDelay, sym = S.sym;
-      const onAir = () => Math.floor((wallNow() - D - S.extra) / L) - 1;
+      const onAir = () => Math.floor((wallNow() - D - S.extra - S.rw) / L) - 1;
       let k = onAir();
       while (gen === this.gen) {
         const wait = (k + 1) * L + (st().pair ? 1.2 : 3.5) - wallNow();   // the last second of the interval has to be in the feed
         if (wait > 0) { await sleep(Math.min(wait * 1000, 400)); continue; }
-        if (wallNow() > (k + 3) * L + D + S.extra) { k = onAir(); continue; }
+        if (wallNow() > (k + 3) * L + D + S.extra + S.rw) { k = onAir(); continue; }
+        if ((k + 1) * L + D + S.extra + S.rw - wallNow() > 3 * L) { await sleep(400); continue; }      // rewound, everything already happened: stay a few segments ahead, no more
         let c;
         try {
           const it = await libProgram(k), n = X.moods[it.mood].count, num = x => String(x).padStart(3, '0');
@@ -279,11 +280,37 @@
   // ------------------------------------------------------------------ data
   const toK = c => ({ t: c[0], o: c[1], h: c[2], l: c[3], c: c[4], v: c[5] });
 
+  // What the station was playing before you tuned in. Minute i's mood is read from the five minutes ending at
+  // its close, with the same rule as live: a quiet mood has to read twice running, breakouts and sell-offs cut in at once.
+  const HM = { key: '', moods: [] };
+  function histMoods() {
+    const key = S.sym + '|' + S.N + '|' + (S.k[0] ? S.k[0].t : 0);
+    if (HM.key === key) return HM.moods;
+    const ref = refOf(S.k.slice(0, S.N - 1)), out = []; let mood = null, raw = null;
+    for (let i = 0; i < S.N; i++) {
+      if (i >= LIB_WINDOW - 1) {
+        const m = windowOf(S.k.slice(i - LIB_WINDOW + 1, i + 1), ref).mood;
+        if (mood === null || m === 'breakout' || m === 'selloff' || m === raw) mood = m; raw = m;
+      }
+      out.push(mood);
+    }
+    HM.key = key; HM.moods = out;
+    return out;
+  }
   function tracksNow() {
     if (S.mode !== 'live') return S.tracks;
     if (!S.k.length) return [];
     const t0 = S.k[0].t;
-    return S.liveTracks.map(x => ({ s: (x.s - t0) / 60000, e: (x.e - t0) / 60000, mood: x.mood })).filter(x => x.e > 0);
+    const live = S.liveTracks.map(x => ({ s: (x.s - t0) / 60000, e: (x.e - t0) / 60000, mood: x.mood })).filter(x => x.e > 0);
+    if (!LB.idx || LB.sym !== S.sym) return live;
+    const hm = histMoods(), out = [];
+    const add = (a, b, mood) => {                        // history fills whatever the tracks you actually heard don't cover
+      for (const x of live) { if (x.e <= a || x.s >= b) continue; if (x.s > a) add(a, x.s, mood); a = Math.max(a, x.e); if (a >= b) return; }
+      const last = out[out.length - 1];
+      if (last && last.hist && last.mood === mood && Math.abs(last.e - a) < 1e-6) last.e = b; else out.push({ s: a, e: b, mood, hist: true });
+    };
+    for (let i = 0; i < hm.length; i++) if (hm[i]) add(i, i + 1, hm[i]);
+    return [...out, ...live].sort((a, b) => a.s - b.s);
   }
 
   // ---- the mood engine (server/mood.py), for live radio from the library
@@ -324,6 +351,26 @@
   async function libProgram(k) {
     if (LB.moods.has(k)) return LB.moods.get(k);
     const L = LB.idx.seconds, T = (k + 1) * L * 1000, sym = S.sym;
+    if (S.rw > (st().pair ? 480 : 60) && S.k.length) {      // rewound past what the one-second feed still holds: the minute candles say what was on
+      const hm = histMoods(), at = i => hm[clamp(Math.floor(((i + 1) * L * 1000 - S.k[0].t) / 60000) - 1, 0, hm.length - 1)];
+      const ms = []; for (let i = k - 10; i <= k; i++) ms.push(at(i));
+      const loud = m => m === 'breakout' || m === 'selloff', mood = ms[ms.length - 1] || ms.find(Boolean);
+      if (!mood) throw new Error('no trades');
+      const n = LB.idx.moods[mood].count, bridges = !!LB.idx.bridges;
+      let cur = ms.find(Boolean), br = null, item = null;
+      ms.forEach((want, x) => {
+        const i = k - (ms.length - 1) + x, j = ((i % n) + n) % n;
+        want = want || cur;
+        if (br && br.k === i - 1) { item = br; cur = br.mood; br = null; return; }
+        if (x && want !== cur) {
+          if (bridges && j % 2 === 0) { br = item = { bridge: true, from: cur, mood: want, j, k: i }; return; }
+          if (!bridges || loud(want)) cur = want;
+        }
+        item = { mood: cur, j, k: i };
+      });
+      LB.moods.set(k, item);
+      return item;
+    }
     let sec, mins = S.k, quiet = null;
     if (st().pair) {
       const r = await fetch(`https://data-api.binance.vision/api/v3/klines?symbol=${st().pair}&interval=1s&limit=1000`, { cache: 'no-store' });
@@ -576,7 +623,7 @@
     syncUrl();
     const tok = ++S.tok;
     P.reset(); clearInterval(liveTimer);
-    S.error = null; S.retry = false; S.loading = true; S.k = []; S.N = 0; S.liveTracks = []; S.lastKey = ''; S.extra = 0; LV.clips.clear(); LV.beat = 0; LV.fresh = null;
+    S.error = null; S.retry = false; S.loading = true; S.k = []; S.N = 0; S.liveTracks = []; S.lastKey = ''; S.extra = 0; S.rw = 0; LV.clips.clear(); LV.beat = 0; LV.fresh = null;
     fmt = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: st().kind === 'crypto' ? 'UTC' : 'America/New_York' });
     renderStatic();
     try {
@@ -671,10 +718,10 @@
         ctx.fillStyle = col; ctx.fillRect(a, padT - 12, Math.max(0, bPlayed - a - 2), 3);
         if (bPlayed - a > 78) { ctx.fillStyle = rgba(col, .95); ctx.fillText(CFG.moods[tr.mood].name.toUpperCase(), Math.max(a, 4) + 2, padT + 9); }
       }
-      if (S.spoilers && tr.e > S.t) {
+      if ((S.spoilers || S.mode === 'live') && tr.e > S.t) {      // live shows what is still ahead of a rewound playhead
         const fa = Math.max(a, x(S.t));
         ctx.fillStyle = rgba(col, .03); ctx.fillRect(fa, padT, bAll - fa, plotH);
-        ctx.fillStyle = rgba(col, .3); ctx.fillRect(fa, padT - 12, Math.max(0, bAll - fa - 2), 3);
+        ctx.fillStyle = rgba(col, S.mode === 'live' ? .55 : .3); ctx.fillRect(fa, padT - 12, Math.max(0, bAll - fa - 2), 3);
       }
     }
 
@@ -740,7 +787,7 @@
     const [ctx, w, h] = prep(day);
     if (!S.N) return;
     const N = S.N, top = 16, strip = 7, bottom = h - strip - 5, x = m => m / N * w;
-    const cur = Math.min(N - 1, Math.floor(S.t)), showAll = S.mode !== 'live';      // the overview always shows the whole day, so you can jump to the drama
+    const cur = Math.min(N - 1, Math.floor(S.t)), showAll = S.mode !== 'live' || S.rw > 0;      // the overview always shows the whole day, so you can jump to the drama
     let lo = Infinity, hi = -Infinity;
     for (let i = 0; i <= (showAll ? N - 1 : cur); i++) { lo = Math.min(lo, S.k[i].l); hi = Math.max(hi, S.k[i].h); }
     if (hi - lo < hi * .002) { const mid = (hi + lo) / 2; lo = mid * .999; hi = mid * 1.001; }
@@ -862,11 +909,12 @@
     $('#closedBtn').hidden = live || !S.error || (MEDIA && !API);
     const ses = MEDIA && archived(S.sym, S.date);
     [...$('#speedSeg').children].forEach(b => b.disabled = live || (MEDIA && !API && !(ses && ses.speeds.includes(+b.dataset.v))));
-    el.scrub.max = Math.max(1, S.N); el.scrub.disabled = live || !S.N;
+    el.scrub.max = Math.max(1, S.N); el.scrub.disabled = (live && !(LB.idx && LB.sym === S.sym)) || !S.N;
     $('#scrubA').textContent = S.N ? hhmm(0) : '--:--';
     $('#scrubB').textContent = live ? 'now' : S.N ? (crypto && S.N === 1440 ? '24:00' : hhmm(S.N)) : '--:--';
     $('#speedNote').textContent = live ? '' /* the pill above the chart already says how far behind the music runs */ : S.speed === 1 ? 'real time' : `1 candle = ${60 / S.speed} s · ${Math.round((S.N || (crypto ? 1440 : 390)) / S.speed)} min in all`;
-    $('#livePillTxt').textContent = `music runs ~${Math.round(lagSeconds())} s behind the tape`;
+    $('#livePillTxt').textContent = S.rw ? `${S.rw >= 3600 ? Math.floor(S.rw / 3600) + ' h ' : ''}${Math.floor(S.rw % 3600 / 60)} min behind live · back to live` : `music runs ~${Math.round(lagSeconds())} s behind the tape`;
+    $('#livePill').classList.toggle('rw', !!S.rw); $('#scrubB').classList.toggle('golive', live && !!S.rw);
     // $('#modelBadge').textContent = CFG.label + (MEDIA ? ' · one broadcast for every listener' : '');
     renderPlay();
   }
@@ -1000,10 +1048,20 @@
 
   let dragging = false, seekTimer = null;
   function seek(t) {
-    if (S.mode === 'live' || !S.N) return;
+    if (!S.N) return;
+    if (S.mode === 'live') {                             // rewind. Live keeps moving, so the position is "this far behind live"
+      if (!LB.idx || LB.sym !== S.sym) return;
+      const liveT = (wallNow() * 1000 - (lagSeconds() - S.rw) * 1000 - S.k[0].t) / 60000;
+      let rw = clamp((liveT - t) * 60, 0, Math.max(0, (liveT - LIB_WINDOW - 1) * 60));
+      if (rw < 20) rw = 0;
+      S.rw = rw; S.liveTracks = []; LB.moods.clear(); S.snap = true; S.lastKey = ''; renderStatic();
+      if (S.playing) { P.reset(); clearTimeout(seekTimer); seekTimer = setTimeout(() => S.playing && P.start(), 180); }
+      return;
+    }
     S.t = clamp(t, 0, S.N - .01); S.snap = true; S.lastKey = '';
     if (S.playing) { P.reset(); P.hold = S.t * 60 / S.speed; clearTimeout(seekTimer); seekTimer = setTimeout(() => S.playing && P.start(), 180); }
   }
+  $('#livePill').onclick = $('#scrubB').onclick = () => { if (S.mode === 'live' && S.rw) seek(1e9); };      // back to live
   el.scrub.addEventListener('pointerdown', () => dragging = true);
   addEventListener('pointerup', () => dragging = false);
   el.scrub.oninput = () => seek(+el.scrub.value);

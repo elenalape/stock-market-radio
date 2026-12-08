@@ -73,6 +73,10 @@
   /* ---------- tuner ---------- */
   .tuner { display: flex; flex-direction: column; gap: 10px; }
   .dial-wrap { position: relative; }
+  /* rewound behind live */
+  .livepill.rw { cursor: pointer; border-color: var(--line); color: var(--text); }
+  .livepill.rw .live-dot { background: var(--dim); animation: none; box-shadow: none; }
+  #scrubB.golive { cursor: pointer; color: var(--amber); text-decoration: underline; }
   .dial-scroll { overflow-x: auto; border-radius: 12px; scrollbar-width: none; }
   .dial-scroll::-webkit-scrollbar { display: none; }
   .dial-go { position: absolute; top: 1px; bottom: 1px; width: 30px; display: grid; place-items: center; color: var(--muted); z-index: 2; }
