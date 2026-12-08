@@ -72,7 +72,18 @@
 
   /* ---------- tuner ---------- */
   .tuner { display: flex; flex-direction: column; gap: 10px; }
-  .dial-scroll { overflow-x: auto; border-radius: 12px; }
+  .dial-wrap { position: relative; }
+  .dial-scroll { overflow-x: auto; border-radius: 12px; scrollbar-width: none; }
+  .dial-scroll::-webkit-scrollbar { display: none; }
+  .dial-go { position: absolute; top: 1px; bottom: 1px; width: 30px; display: grid; place-items: center; color: var(--muted); z-index: 2; }
+  .dial-go[hidden] { display: none; }
+  .dial-go svg { width: 7px; height: 11px; }
+  .dial-go:hover { color: var(--amber); }
+  .dial-go.l { left: 1px; border-radius: 11px 0 0 11px; background: linear-gradient(90deg, #17130f 35%, transparent); justify-items: start; padding-left: 9px; }
+  .dial-go.r { right: 1px; border-radius: 0 11px 11px 0; background: linear-gradient(270deg, #17130f 35%, transparent); justify-items: end; padding-right: 9px; }
+  .st.ask { text-decoration: none; color: var(--dim); }
+  .st.ask .t { font-size: 13px; letter-spacing: .02em; }
+  .st.ask:hover { color: var(--amber); }
   .dial { position: relative; height: 76px; min-width: 760px; border-radius: 12px; border: 1px solid var(--line);
     background:
       radial-gradient(120% 140% at 50% 0%, rgba(255,178,62,.10), transparent 60%),
@@ -270,8 +281,12 @@
   </header>
 
   <section class="tuner" aria-label="Station tuner">
-    <div class="dial-scroll">
-      <div class="dial" id="dial"><div class="needle" id="needle"></div></div>
+    <div class="dial-wrap">
+      <div class="dial-scroll" id="dialScroll">
+        <div class="dial" id="dial"><div class="needle" id="needle"></div></div>
+      </div>
+      <button class="dial-go l" id="dialL" aria-label="Scroll to the first station" hidden><svg viewBox="0 0 8 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 1 1.5 6 6 11"/></svg></button>
+      <button class="dial-go r" id="dialR" aria-label="Scroll to the last station" hidden><svg viewBox="0 0 8 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2 1 6.5 6 2 11"/></svg></button>
     </div>
     <div class="tuner-row">
       <!-- ticker search and date picker, hidden for now (the script copes with them being absent)

@@ -7,7 +7,7 @@ import { previewFor } from "../worker/previews.js";
 const data = JSON.parse(readFileSync(new URL("../dist/link-previews.json", import.meta.url)));
 const TODAY = "2026-12-08", at = p => previewFor(p, data, TODAY);
 
-assert.deepEqual(Object.keys(data.stations), ["BTC", "ETH", "SOL", "SPY", "QQQ", "NVDA", "TSLA"]);
+assert.deepEqual(Object.keys(data.stations), ["BTC", "ETH", "SOL", "SPY", "QQQ", "NVDA", "TSLA", "AAPL", "META", "AMD", "PLTR", "GME"]);
 assert.equal(at("/live/eth").title, "ETH · Live · Stonks FM");
 assert.equal(at("/live/eth").url, "https://stonksfm.com/live/eth");
 assert.match(at("/live/eth").description, /^Ethereum radio, live: synthwave that follows the price of ETH/);
