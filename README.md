@@ -122,6 +122,7 @@ provider's terms before running this for an audience.
 | `server/station.py` | The on-demand renderer that runs in the container |
 | `worker/index.js`, `wrangler.jsonc`, `Dockerfile` | The Cloudflare Worker, its configuration and the container image |
 | `scripts/build-site.sh` | Builds the static site into `dist/site` |
+| `worker/previews.js`, `scripts/link-previews.js` | What a shared station or replay link says in its preview; checked by `scripts/test-link-previews.mjs` |
 | `scripts/seam_test.py` | Renders a short chain to one file, for listening to the joins |
 
 ## Licence

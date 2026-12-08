@@ -481,7 +481,17 @@
   // ---- the address bar names what is tuned in:  /  (live BTC)  ·  /live/eth  ·  /replay/btc/2022-11-08[?speed=10]
   let navMode = 'replace';                             // the first load and back/forward replace the entry; tuning adds one
   const pathOf = () => S.mode === 'live' ? (S.sym === 'BTC' ? '/' : `/live/${S.sym.toLowerCase()}`) : `/replay/${S.sym.toLowerCase()}/${S.date}`;
+  // The tab title follows the tuning too. Same wording as the link previews the Worker writes (worker/previews.js).
+  const DAY3 = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'], MONTH = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  function pageTitle() {
+    if (pathOf() === '/') return 'Stonks FM · hear the market';
+    if (S.mode === 'live') return `${S.sym} · Live · Stonks FM`;
+    const d = new Date(S.date + 'T12:00:00Z'), ses = CFG.sessions.find(x => x.t === S.sym && x.date === S.date);
+    if (isNaN(d)) return `${S.sym} replay · Stonks FM`;
+    return `${S.sym}${ses ? ' · ' + ses.label : ' replay'} · ${DAY3[d.getUTCDay()]} ${d.getUTCDate()} ${MONTH[d.getUTCMonth()]} ${d.getUTCFullYear()} · Stonks FM`;
+  }
   function syncUrl() {
+    document.title = pageTitle();
     const u = new URL(location.href);
     u.pathname = pathOf();
     if (S.mode === 'replay' && S.speed !== 30) u.searchParams.set('speed', S.speed); else u.searchParams.delete('speed');
