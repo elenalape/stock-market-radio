@@ -735,7 +735,7 @@
       if (!ses || (MEDIA && !ses.speeds)) continue;
       const b = document.createElement('button'); b.className = 'chip'; b.dataset.id = ses.t + ses.date;
       const d = new Date(ses.date + 'T12:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
-      b.innerHTML = `<b>${ses.t}</b>${d} · ${ses.label}`;
+      b.innerHTML = `<b>${ses.t}</b><span class="l">${ses.label}</span><span class="d">${d}</span>`;
       b.onclick = () => tune({ sym: ses.t, date: ses.date, replay: true }); el.chips.appendChild(b);
     }
   }
@@ -763,6 +763,7 @@
     document.querySelectorAll('.chip').forEach(b => b.classList.toggle('on', !live && b.dataset.id === S.sym + S.date));
     if (el.date) { el.date.value = live ? utcDay() : S.date; el.date.max = utcDay(); }
     $('#sym').textContent = S.sym; $('#symName').textContent = s.name;
+    $('#freq').textContent = s.freq; if (S.error || S.loading || !S.N) $('#nowBpm').textContent = '';
     $('#stationLine').textContent = `${S.sym} ${s.freq} · ${s.flavor}`;
     $('#tz').textContent = crypto ? 'UTC' : 'ET';
     $('#closed').hidden = !S.error;
@@ -804,6 +805,7 @@
     set('#mVal', val >= 0 ? 50 : 50 + val * 50, Math.abs(val) * 50); set('#mTen', 0, ten * 100); set('#mEne', 0, ene * 100); set('#mBpm', 0, bpm ? clamp((bpm - 60) / 130, 0, 1) * 100 : 0);
     $('#vVal').textContent = (val >= 0 ? '+' : '−') + Math.abs(val).toFixed(2);
     $('#vTen').textContent = ten.toFixed(2); $('#vEne').textContent = ene.toFixed(2); $('#vBpm').textContent = bpm ? bpm + ' BPM' : '—';
+    $('#nowBpm').textContent = bpm ? bpm + ' BPM' : '';
     $('#wVal').textContent = `${CFG.window}-min return ${q.ret[qm] >= 0 ? '+' : '−'}${Math.abs(q.ret[qm]).toFixed(2)}%`;
     $('#wTen').textContent = `volatility ${q.z[qm].toFixed(1)}× its usual`;
     $('#wEne').textContent = `volume ${q.rv[qm].toFixed(1)}× its usual`;
