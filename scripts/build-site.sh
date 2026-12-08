@@ -13,7 +13,8 @@ rm -rf dist/site
 mkdir -p dist/site/web
 cp web/index.html dist/site/index.html
 cp web/app.js dist/site/web/app.js
-cp web/favicon.svg web/favicon.ico web/apple-touch-icon.png web/og.png dist/site/      # icons and the link-preview image live at the site root
+cp web/favicon.svg web/favicon.ico web/apple-touch-icon.png web/og.png dist/site/      # icons and the front door's link-preview image live at the site root
+cp -R web/og dist/site/og                # the stations' and replays' link-preview images (scripts/share-images.py)
 printf 'window.RADIO_MEDIA = "%s";\n' "$MEDIA_URL" > dist/site/web/config.js
 node scripts/link-previews.js          # station names and storied sessions for the Worker's link previews, from server/mood.py
 echo "[site] dist/site is ready. It reads the broadcast from $MEDIA_URL"

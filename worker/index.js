@@ -138,7 +138,7 @@ async function market(request, env, ctx) {
 }
 
 // A station or replay address is the same page as the front door, but a shared link to it should say what it is.
-// Crawlers that draw link previews don't run JavaScript, so the title and description are written into the HTML here.
+// Crawlers that draw link previews don't run JavaScript, so the title, description and picture are written into the HTML here.
 async function page(request, env, pathname) {
   const res = await env.ASSETS.fetch(request);
   const p = previewFor(pathname, PREVIEWS, new Date().toISOString().slice(0, 10));
@@ -149,6 +149,8 @@ async function page(request, env, pathname) {
     .on('meta[property="og:title"], meta[name="twitter:title"]', content(p.title))
     .on('meta[name="description"], meta[property="og:description"], meta[name="twitter:description"]', content(p.description))
     .on('meta[property="og:url"]', content(p.url))
+    .on('meta[property="og:image"], meta[name="twitter:image"]', content(p.image))
+    .on('meta[property="og:image:alt"]', content(p.alt))
     .on('link[rel="canonical"]', { element(e) { e.setAttribute("href", p.url); } })
     .transform(res);
 }

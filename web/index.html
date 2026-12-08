@@ -10,7 +10,7 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/favicon.ico" sizes="48x48">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<!-- link previews (the image is drawn in web/art/og.svg) -->
+<!-- link previews (the images are drawn by scripts/share-images.py; the Worker swaps in a station's or a replay's own) -->
 <meta property="og:site_name" content="Stonks FM">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://stonksfm.com/">
@@ -19,7 +19,7 @@
 <meta property="og:image" content="https://stonksfm.com/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="Stonks FM: a candlestick chart that sells off and recovers, with a radio dial above it">
+<meta property="og:image:alt" content="Stonks FM playing NVDA: a radio dial of tickers above a price chart split into moods, now playing Breakout">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Stonks FM · radio that plays the market">
 <meta name="twitter:description" content="The music follows the price as it moves. Live for Bitcoin, Ethereum and Solana, plus replays of the wildest days.">
@@ -218,6 +218,12 @@
   .dl.done .tick { display: block; }
   .dl:hover:not(:disabled) { border-color: var(--amber); }
   .dl:disabled { opacity: .45; cursor: default; }
+  .share { display: flex; gap: 8px; margin-top: 8px; }
+  .sh { flex: 1; display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; font-size: 13px; color: var(--muted); text-decoration: none; background: none; cursor: pointer; }
+  .sh svg { width: 13px; height: 13px; }
+  .sh:hover { border-color: var(--amber); color: var(--text); }
+  .sh .tick, .sh.done .link { display: none; }
+  .sh.done .tick { display: block; color: var(--amber); }
   #prompt { margin: 0; font-family: var(--mono); font-size: 11.5px; line-height: 1.55; white-space: pre-wrap; background: var(--bg); border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px; color: var(--muted); min-height: 90px; }
   #prompt .fx { color: var(--dim); }
   #prompt .mk { color: var(--mood); transition: color .5s; }
@@ -394,6 +400,17 @@
           <svg class="tick" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
           <span id="dlTxt">Download this clip</span>
         </button>
+        <div class="share">
+          <a class="sh" id="shareX" target="_blank" rel="noopener" title="Post this station on X">
+            <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M12.2 1.5h2.3L9.5 7.2l5.9 7.3h-4.6L7.2 10l-4.1 4.5H.8l5.3-6L.5 1.5h4.7l3.2 4.2 3.8-4.2Zm-.8 11.6h1.3L4.6 2.8H3.2l8.2 10.3Z" fill="currentColor"/></svg>
+            <span>Post</span>
+          </a>
+          <button class="sh" id="shareCopy" title="Copy a link to this station">
+            <svg class="link" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.8 9.2a3 3 0 0 0 4.2 0l2.3-2.3a3 3 0 0 0-4.2-4.2l-.9.9M9.2 6.8a3 3 0 0 0-4.2 0L2.7 9.1a3 3 0 0 0 4.2 4.2l.9-.9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            <svg class="tick" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span id="shareCopyTxt">Copy link</span>
+          </button>
+        </div>
       </div>
       <!-- real-artists source (phase 2), hidden
       <div id="srcArtists" hidden>
